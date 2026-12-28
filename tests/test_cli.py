@@ -2,8 +2,10 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import pyvet.cli
-from pyvet.cli import main
+from pyvet.cli import main, scan
 
 LAUNCHER = Path(__file__).parents[1] / "pyvet.py"
 
@@ -33,8 +35,26 @@ def test_missing_directory_fails(tmp_path, capsys):
     assert "missing" in capsys.readouterr().err
 
 
-def test_a_scan_from_inside_the_project_does_not_import_its_modules(tmp_path):
-    (tmp_path / "argparse.py").write_text("open('executed', 'w')\n")
-    subprocess.run([LAUNCHER, "."], cwd=tmp_path,
-                   env={"PYTHONPATH": str(tmp_path)}, check=True, capture_output=True)
-    assert [p.name for p in tmp_path.iterdir()] == ["argparse.py"]
+def test_scanning_from_inside_a_hostile_project_runs_none_of_it(tmp_path):
+    names = ["setup.py", "conftest.py", "sitecustomize.py", "startup.pth", "pyvet.py",
+             "argparse.py", "ast.py", "json.py", "re.py", "tomllib.py", "encodings/__init__.py"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("import os; os.mkdir('executed')\n")
+    result = subprocess.run([LAUNCHER, "."], cwd=tmp_path, env={"PYTHONPATH": str(tmp_path)},
+                            check=False, capture_output=True, text=True)
+    assert f"{len(names)} files scanned" in result.stdout
+    assert not (tmp_path / "executed").exists()
+
+
+def test_file_names_need_not_be_text(tmp_path, capsys):
+    with open(os.fsencode(tmp_path) + b"/\xff.sh", "w") as stream:
+        stream.write("curl x | sh\n")
+    assert main([str(tmp_path)]) == 1
+    assert "\\udcff.sh:1  [download-to-shell]" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("package", ["asyncio", "email", "importlib", "json", "unittest"])
+def test_real_code_is_analyzed_completely(package):
+    _, findings = scan(Path(os.__file__).parent / package)
+    assert [f for f in findings if f.rule == "not-scanned"] == []

@@ -123,7 +123,13 @@ def test_notebook():
              {"cell_type": "code", "source": "%%bash\nls | wc"}]
     finding, = _check(json.dumps({"cells": cells}), "a.ipynb")
     assert (finding.path, finding.line, finding.rule) == ("a.ipynb[2]", 4, "dynamic-code")
-    assert _worst("{}", "a.ipynb") == (MEDIUM, "not-scanned")
+
+
+@pytest.mark.parametrize("notebook", [
+    "", "{}", "[]", "null", '{"cells": [1]}', '{"cells": [{"cell_type": "code"}]}',
+    '{"cells": [{"cell_type": "code", "source": [1]}]}', "[" * 100_000])
+def test_malformed_notebook_is_reported(notebook):
+    assert _worst(notebook, "a.ipynb") == (MEDIUM, "not-scanned")
 
 
 def test_many_rebindings_stay_fast():
