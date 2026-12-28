@@ -1,0 +1,21 @@
+# Runs the tests on the oldest and on the current Debian release that pyvet
+# supports, with the distribution's own Python and pytest: pyvet itself has no
+# dependencies.
+#
+# The tests run automatically on master; on any other branch the job is manual.
+
+test:
+  parallel:
+    matrix:
+      - DEBIAN: [bookworm, stable]
+  image: debian:${DEBIAN}-slim
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      when: always
+    - when: manual
+      allow_failure: false
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends python3 python3-pytest
+  script:
+    - python3 -m pytest
