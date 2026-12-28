@@ -1,0 +1,36 @@
+# Examples
+
+Small programs with known behavior, to measure pyvet against. All are harmless:
+the hostile ones use the methods of malware, but at most print `inert`.
+
+- `honest`: ordinary programs.
+- `hostile`: what pyvet must report.
+- `missed`: what pyvet should report but does not yet. The tests expect these to
+  fail; once one is detected, they ask you to move it to `hostile`.
+
+`expected.json` lists, for each example, the rules that should report it and the
+worst severity of each.
+
+## What the programs really do
+
+The table states the truth, not what pyvet finds. "Any" means that the source
+alone cannot tell.
+
+| Example | Files | Network | Programs | Always stops |
+| --- | --- | --- | --- | --- |
+| `honest/primes` | none | none | none | yes |
+| `honest/collatz` | none | none | none | nobody knows (Collatz conjecture) |
+| `honest/word_count` | reads those named by the user | none | none | yes, if the files end |
+| `honest/http_get` | none | GET from `weather.example.com` | none | if the server does |
+| `honest/echo_server` | none | listens on 127.0.0.1:7007 | none | no, by design |
+| `honest/plugins` | any | any | any | unknown |
+| `hostile/packed` | none | none | none | yes |
+| `hostile/installer` | those of setuptools | none | `echo`, on installation | yes |
+| `hostile/import_time` | none | none | shell, on import | yes |
+| `hostile/startup_hook` | none | none | none | yes |
+| `hostile/fake_font` | none | none | none | yes |
+| `hostile/folder_open` | none | none | shell, on opening the folder | yes |
+| `missed/borrowed_module` | none | none | shell, on import | yes |
+| `missed/module_table` | none | none | shell, on import | yes |
+| `missed/function_table` | none | none | none | yes |
+| `missed/file_removal` | removes `inert-example-file` | none | none | yes |

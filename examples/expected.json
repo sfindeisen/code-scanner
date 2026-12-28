@@ -1,0 +1,20 @@
+{
+  "honest/primes": {},
+  "honest/collatz": {},
+  "honest/word_count": {},
+  "honest/http_get": {"network": "LOW"},
+  "honest/echo_server": {"network": "LOW"},
+  "honest/plugins": {"import": "LOW"},
+
+  "hostile/packed": {"hidden-code": "HIGH"},
+  "hostile/installer": {"install-script": "MEDIUM", "process": "LOW"},
+  "hostile/import_time": {"import-time": "MEDIUM", "process": "LOW"},
+  "hostile/startup_hook": {"python-startup": "HIGH"},
+  "hostile/fake_font": {"disguised": "HIGH"},
+  "hostile/folder_open": {"editor": "HIGH"},
+
+  "missed/borrowed_module": {"import-time": "MEDIUM"},
+  "missed/module_table": {"import-time": "MEDIUM"},
+  "missed/function_table": {"dynamic-code": "MEDIUM"},
+  "missed/file_removal": {"files": "LOW"}
+}

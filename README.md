@@ -8,8 +8,9 @@ from someone else, without running any of it:
 It needs Python 3.11 or later (Debian 12 and later) and nothing else.
 
 **A clean report does not prove that a project is safe.** Whoever knows the rules
-can write code that passes them. Use pyvet to reject bad projects early and to
-decide what to read; then run the project in a sandbox (see below) all the same.
+can write code that passes them; `examples/missed` has some that does. Use pyvet
+to reject bad projects early and to decide what to read; then run the project in
+a sandbox (see below) all the same.
 
 ## Reading the report
 
@@ -35,9 +36,10 @@ scan failed.
   public IP addresses, places that hold secrets or start programs, and hidden
   characters.
 
-It does not look for ordinary bugs, and it does not check the project's
-dependencies, though they run with the same rights. Once they are installed in a
-`.venv` inside the project (see below), scan it again to cover them.
+It does not report access to files yet. It does not look for ordinary bugs, and
+it does not check the project's dependencies, though they run with the same
+rights. Once they are installed in a `.venv` inside the project (see below), scan
+it again to cover them.
 
 ## Before you scan
 
@@ -75,3 +77,7 @@ a virtual machine without network access.
 ## Tests
 
     python3 -m pytest
+
+They include the programs in `examples`, harmless samples of honest and of
+hostile code with the findings expected for each. In GitLab, `.gitlab-ci.yml` runs
+them on every push to master.
