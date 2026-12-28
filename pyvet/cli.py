@@ -2,10 +2,11 @@ import argparse
 import signal
 import sys
 
+from pyvet import text
 from pyvet.report import Finding, Severity, render
 from pyvet.walk import walk
 
-CHECKS = ()
+CHECKS = (text.check,)
 
 
 def build_parser():
