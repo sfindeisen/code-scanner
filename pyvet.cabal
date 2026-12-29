@@ -18,6 +18,7 @@ library
     exposed-modules:
         File
         Json
+        Parallel
         Pattern
         ProjectRules
         Python.Lexer
@@ -40,12 +41,13 @@ executable pyvet
     -- system. Its stack is bounded, so hostile nesting cannot use up the memory.
     ghc-options:      -threaded -rtsopts=ignoreAll "-with-rtsopts=-N -K512m -A16m"
 
--- Prints syntax trees for test/oracle.py, which compares them with CPython's.
-executable dump-ast
+-- Compares our Python parser with the installed Python.
+executable oracle
     import:           shared
     hs-source-dirs:   test
-    main-is:          DumpAst.hs
-    build-depends:    pyvet
+    main-is:          Oracle.hs
+    build-depends:    pyvet, bytestring, containers, directory, filepath, process
+    ghc-options:      -threaded -with-rtsopts=-N
 
 test-suite test
     import:             shared

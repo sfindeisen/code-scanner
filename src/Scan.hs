@@ -2,13 +2,11 @@
 -- | Reads a project and applies all rules to it.
 module Scan (scan) where
 
-import Control.Concurrent
 import Control.DeepSeq (force)
 import Control.Exception
-import Control.Monad (replicateM_)
 import qualified Data.ByteString as B
 import Data.Either (partitionEithers)
-import Data.List (isPrefixOf, sort, uncons)
+import Data.List (isPrefixOf, sort)
 import qualified Data.Text as T
 import System.Directory (canonicalizePath, listDirectory)
 import System.FilePath (splitDirectories, (</>))
@@ -17,6 +15,7 @@ import System.IO.Error (ioeGetErrorString)
 import System.Posix.Files
 
 import File
+import Parallel
 import ProjectRules (checkProject)
 import PythonRules (checkPython)
 import Report
@@ -50,17 +49,6 @@ entries root name = orNotScanned name (getSymbolicLinkStatus full >>= list) >>= 
 orNotScanned :: FilePath -> IO a -> IO (Either Finding a)
 orNotScanned name action = (Right <$> action) `catch` \(e :: IOException) ->
     pure (Left (finding MEDIUM "not-scanned" name (ioeGetErrorString e)))
-
--- | Apply an action to all items, using all processors. The results keep their order.
-inParallel :: (a -> IO b) -> [a] -> IO [b]
-inParallel action items = do
-    slots <- mapM (\item -> (,) item <$> newEmptyMVar) items
-    queue <- newMVar slots
-    let work = modifyMVar queue (pure . maybe ([], Nothing) (\(next, rest) -> (rest, Just next)) . uncons)
-            >>= mapM_ (\(item, slot) -> action item >>= putMVar slot >> work)
-    workers <- getNumCapabilities
-    replicateM_ workers (forkIO work)
-    mapM (takeMVar . snd) slots
 
 checkSymlink :: FilePath -> FilePath -> IO [Finding]
 checkSymlink root name = do

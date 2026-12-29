@@ -16,5 +16,5 @@ test:
   script:
     - cabal --config-file=/dev/null build all
     - cabal --config-file=/dev/null test --test-show-details=failures
-    # Our parser must read the standard library exactly like Python does.
-    - python3 test/oracle.py "$(cabal --config-file=/dev/null list-bin dump-ast)" /usr/lib/python3*
+    # Our parser must read Python's standard library exactly like Python does.
+    - cabal --config-file=/dev/null run oracle -- /usr/lib/python3*

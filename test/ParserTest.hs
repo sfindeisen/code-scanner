@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | What oracle.py cannot test: source that Python rejects, and hostile nesting.
+-- | What Oracle.hs cannot test: source that Python rejects, and hostile nesting.
 module ParserTest (parserChecks) where
 
 import Data.Text (Text)

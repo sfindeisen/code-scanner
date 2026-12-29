@@ -4,7 +4,7 @@
 -- It accepts some programs that Python rejects, such as assignments to literals:
 -- they cannot run, so nothing is lost by analyzing them. Programs that Python
 -- accepts must get the same tree as in Python, or code could hide in the
--- difference; test/oracle.py checks this.
+-- difference; test/Oracle.hs checks this.
 module Python.Parser (SyntaxError (..), parseModule) where
 
 import Control.Monad

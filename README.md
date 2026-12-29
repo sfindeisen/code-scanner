@@ -92,7 +92,7 @@ expressions carry decoded or downloaded data. Neither looks at scopes: they err
 towards reporting too much.
 
 Code that Python and pyvet read differently would be a place to hide things, so
-`test/oracle.py` compares our syntax trees with those of Python itself.
+`test/Oracle.hs` compares our syntax trees with those of Python itself.
 
 ## Tests
 
@@ -102,7 +102,6 @@ They include the programs in `examples`, harmless samples of honest and of
 hostile code with the findings expected for each. To compare the parser with the
 installed Python on any code, here the standard library:
 
-    cabal --config-file=/dev/null build all
-    python3 test/oracle.py "$(cabal --config-file=/dev/null list-bin dump-ast)" /usr/lib/python3*
+    cabal --config-file=/dev/null run oracle -- /usr/lib/python3*
 
 In GitLab, `.gitlab-ci.yml` runs both on every push to master.
