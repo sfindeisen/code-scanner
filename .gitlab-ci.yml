@@ -1,14 +1,10 @@
-# Runs the tests on the oldest and on the current Debian release that pyvet
-# supports, with the distribution's own Python and pytest: pyvet itself has no
-# dependencies.
+# Builds and tests pyvet with the Haskell compiler of the current Debian release.
+# All libraries come with it, so nothing is downloaded from Hackage.
 #
-# The tests run automatically on master; on any other branch the job is manual.
+# The job runs automatically on master; on any other branch it is manual.
 
 test:
-  parallel:
-    matrix:
-      - DEBIAN: [bookworm, stable]
-  image: debian:${DEBIAN}-slim
+  image: debian:stable-slim
   rules:
     - if: '$CI_COMMIT_BRANCH == "master"'
       when: always
@@ -16,6 +12,9 @@ test:
       allow_failure: false
   before_script:
     - apt-get update
-    - apt-get install -y --no-install-recommends python3 python3-pytest
+    - apt-get install -y --no-install-recommends cabal-install ghc python3
   script:
-    - python3 -m pytest
+    - cabal --config-file=/dev/null build all
+    - cabal --config-file=/dev/null test --test-show-details=failures
+    # Our parser must read the standard library exactly like Python does.
+    - python3 test/oracle.py "$(cabal --config-file=/dev/null list-bin dump-ast)" /usr/lib/python3*

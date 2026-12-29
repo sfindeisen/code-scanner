@@ -3,9 +3,17 @@
 pyvet looks for signs of malicious code in a Python project that you received
 from someone else, without running any of it:
 
-    ./pyvet.py DIR
+    pyvet DIR
 
-It needs Python 3.11 or later (Debian 12 and later) and nothing else.
+It is written in Haskell and uses only libraries that come with the compiler. On
+Debian 13:
+
+    sudo apt install ghc cabal-install
+    cabal --config-file=/dev/null build
+    cp "$(cabal --config-file=/dev/null list-bin pyvet)" ~/.local/bin/
+
+The option keeps cabal from asking Hackage for its package list, which is not
+needed.
 
 **A clean report does not prove that a project is safe.** Whoever knows the rules
 can write code that passes them; `examples/missed` has some that does. Use pyvet
@@ -27,12 +35,12 @@ scan failed.
 
 ## What it looks for
 
-- `project.py`: files that run by themselves (`.pth`, `setup.py`, git hooks and
-  configuration, VS Code tasks, `.envrc`, AI agent hooks), dependencies from
+- `ProjectRules.hs`: files that run by themselves (`.pth`, `setup.py`, git hooks
+  and configuration, VS Code tasks, `.envrc`, AI agent hooks), dependencies from
   outside PyPI, bytecode, and files that are not what their name says.
-- `source.py`: Python code, including notebooks. Decoded or downloaded data that
-  gets executed, disguised lookups, work done on mere import or installation.
-- `text.py`: any text. Downloads piped to a shell, remote shells, drop sites,
+- `PythonRules.hs`: Python code, including notebooks. Decoded or downloaded data
+  that gets executed, disguised lookups, work done on mere import or installation.
+- `TextRules.hs`: any text. Downloads piped to a shell, remote shells, drop sites,
   public IP addresses, places that hold secrets or start programs, and hidden
   characters.
 
@@ -74,10 +82,27 @@ copy as hostile: the project could have changed any file in it.
 A sandbox shares your kernel. For a project that you have real doubts about, use
 a virtual machine without network access.
 
+## How it works
+
+`Scan.hs` reads the files and applies the rules, which are pure functions, to
+several files at once. Python code goes through our own lexer and parser
+(`src/Python`). On the syntax tree, `Names.hs` finds out which system functions an
+expression may refer to, whatever they are called there, and `Origins.hs` which
+expressions carry decoded or downloaded data. Neither looks at scopes: they err
+towards reporting too much.
+
+Code that Python and pyvet read differently would be a place to hide things, so
+`test/oracle.py` compares our syntax trees with those of Python itself.
+
 ## Tests
 
-    python3 -m pytest
+    cabal --config-file=/dev/null test
 
 They include the programs in `examples`, harmless samples of honest and of
-hostile code with the findings expected for each. In GitLab, `.gitlab-ci.yml` runs
-them on every push to master.
+hostile code with the findings expected for each. To compare the parser with the
+installed Python on any code, here the standard library:
+
+    cabal --config-file=/dev/null build all
+    python3 test/oracle.py "$(cabal --config-file=/dev/null list-bin dump-ast)" /usr/lib/python3*
+
+In GitLab, `.gitlab-ci.yml` runs both on every push to master.
