@@ -18,16 +18,16 @@ library
     exposed-modules:
         File
         Json
+        Language.Python.Lexer
+        Language.Python.Names
+        Language.Python.Origins
+        Language.Python.Parser
+        Language.Python.Rules
+        Language.Python.StandardNames
+        Language.Python.Syntax
         Parallel
         Pattern
         ProjectRules
-        Python.Lexer
-        Python.Names
-        Python.Origins
-        Python.Parser
-        Python.StandardNames
-        Python.Syntax
-        PythonRules
         Report
         Scan
         TextRules

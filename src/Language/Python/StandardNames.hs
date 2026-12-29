@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Python.StandardNames (isBuiltin, isStandardModule) where
+module Language.Python.StandardNames (isBuiltin, isStandardModule) where
 
 import Data.Set (Set)
 import qualified Data.Set as Set

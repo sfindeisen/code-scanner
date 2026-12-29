@@ -6,8 +6,8 @@ import Data.Text (Text)
 import qualified Data.Text as T
 
 import Check
-import Python.Parser
-import Python.Syntax
+import Language.Python.Parser
+import Language.Python.Syntax
 
 parserChecks :: [Check]
 parserChecks = group "parser" $

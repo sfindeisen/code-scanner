@@ -10,8 +10,8 @@ import qualified Data.Text as T
 import System.FilePath (splitDirectories, takeFileName)
 
 import File
+import Language.Python.StandardNames (isStandardModule)
 import Pattern
-import Python.StandardNames (isStandardModule)
 import Report
 
 -- | A rule for certain files, and for certain content of them unless their

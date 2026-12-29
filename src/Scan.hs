@@ -15,9 +15,9 @@ import System.IO.Error (ioeGetErrorString)
 import System.Posix.Files
 
 import File
+import Language.Python.Rules (checkPython)
 import Parallel
 import ProjectRules (checkProject)
-import PythonRules (checkPython)
 import Report
 import TextRules (checkText)
 

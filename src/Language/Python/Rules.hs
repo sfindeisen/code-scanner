@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Rules for Python code, found by parsing it. The code never runs.
-module PythonRules (checkPython) where
+module Language.Python.Rules (checkPython) where
 
 import Data.Array (Array, bounds, inRange, listArray, (!))
 import qualified Data.ByteString.Char8 as B
@@ -15,11 +15,11 @@ import qualified Data.Text.Encoding as T
 
 import File
 import Json
+import Language.Python.Names
+import Language.Python.Origins
+import Language.Python.Parser
+import Language.Python.Syntax
 import ProjectRules (isInstallScript)
-import Python.Names
-import Python.Origins
-import Python.Parser
-import Python.Syntax
 import Report
 import TextRules (contentFindings)
 

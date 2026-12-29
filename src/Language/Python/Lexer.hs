@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Splits Python 3 source into tokens.
-module Python.Lexer (Token (..), Lexeme (..), Fragment (..), tokenize) where
+module Language.Python.Lexer (Token (..), Lexeme (..), Fragment (..), tokenize) where
 
 import Data.Bits (shiftL, (.|.))
 import Data.Char

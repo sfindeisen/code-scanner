@@ -24,9 +24,9 @@ import System.IO
 import System.Process
 
 import File
+import Language.Python.Parser
+import Language.Python.Syntax
 import Parallel
-import Python.Parser
-import Python.Syntax
 
 main :: IO ()
 main = do

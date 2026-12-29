@@ -2,7 +2,7 @@
 -- | Finds which expressions carry decoded or downloaded data.
 --
 -- Data is followed through assignments and function results, by name only.
-module Python.Origins (Origins, carriers, origins) where
+module Language.Python.Origins (Origins, carriers, origins) where
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -10,8 +10,8 @@ import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 
-import Python.Names
-import Python.Syntax
+import Language.Python.Names
+import Language.Python.Syntax
 
 -- | For Decode and Network, the names that carry such data.
 newtype Origins = Origins (Map Effect (Set Text))

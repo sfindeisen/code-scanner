@@ -8,7 +8,7 @@ import qualified Data.Text.Encoding as T
 
 import Check
 import File
-import PythonRules
+import Language.Python.Rules
 import Report
 
 pythonChecks :: [Check]

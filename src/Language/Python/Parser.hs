@@ -5,7 +5,7 @@
 -- they cannot run, so nothing is lost by analyzing them. Programs that Python
 -- accepts must get the same tree as in Python, or code could hide in the
 -- difference; test/Oracle.hs checks this.
-module Python.Parser (SyntaxError (..), parseModule) where
+module Language.Python.Parser (SyntaxError (..), parseModule) where
 
 import Control.Monad
 import qualified Data.Map.Strict as Map
@@ -14,8 +14,8 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import Python.Lexer
-import Python.Syntax
+import Language.Python.Lexer
+import Language.Python.Syntax
 
 data SyntaxError = SyntaxError { errorLine :: !Int, errorMessage :: String }
     deriving (Eq, Show)

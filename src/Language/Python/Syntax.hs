@@ -1,5 +1,5 @@
 -- | The syntax tree of a Python 3 module, up to Python 3.14.
-module Python.Syntax
+module Language.Python.Syntax
     ( Argument (..), Case (..), Clause (..), Collection (..), Expr (..), Handler (..), Kind (..)
     , Module, Parameter (..), Pattern (..), Piece (..), Shape (..), Statement (..), Stmt (..)
     , TypeParameter (..)

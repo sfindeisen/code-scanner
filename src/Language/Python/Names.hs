@@ -3,7 +3,7 @@
 --
 -- Scopes are ignored and every binding of a name is kept: guessing which one
 -- applies would let dead code such as "exec = print" hide a call.
-module Python.Names (Effect (..), Names, bindings, effects, resolve) where
+module Language.Python.Names (Effect (..), Names, bindings, effects, resolve) where
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -13,8 +13,8 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
-import Python.StandardNames (isBuiltin)
-import Python.Syntax
+import Language.Python.StandardNames (isBuiltin)
+import Language.Python.Syntax
 
 -- | What calling a function does.
 data Effect = Execute | ImportModule | Process | Network | Decode | Native | Unpickle

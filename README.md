@@ -38,7 +38,7 @@ scan failed.
 - `ProjectRules.hs`: files that run by themselves (`.pth`, `setup.py`, git hooks
   and configuration, VS Code tasks, `.envrc`, AI agent hooks), dependencies from
   outside PyPI, bytecode, and files that are not what their name says.
-- `PythonRules.hs`: Python code, including notebooks. Decoded or downloaded data
+- `Language/Python`: Python code, including notebooks. Decoded or downloaded data
   that gets executed, disguised lookups, work done on mere import or installation.
 - `TextRules.hs`: any text. Downloads piped to a shell, remote shells, drop sites,
   public IP addresses, places that hold secrets or start programs, and hidden
@@ -86,7 +86,7 @@ a virtual machine without network access.
 
 `Scan.hs` reads the files and applies the rules, which are pure functions, to
 several files at once. Python code goes through our own lexer and parser
-(`src/Python`). On the syntax tree, `Names.hs` finds out which system functions an
+(`src/Language/Python`). On the syntax tree, `Names.hs` finds out which system functions an
 expression may refer to, whatever they are called there, and `Origins.hs` which
 expressions carry decoded or downloaded data. Neither looks at scopes: they err
 towards reporting too much.
