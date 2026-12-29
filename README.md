@@ -1,12 +1,24 @@
 # code-scanner
 
-code-scanner looks for signs of malicious code in a Python project that you received
-from someone else, without running any of it:
+code-scanner looks for signs of malicious code in a software project that you
+received from someone else, without running any of it:
 
-    code-scanner DIR
+    code-scanner DIRECTORY
 
-It is written in Haskell and uses only libraries that come with the compiler. On
-Debian 13:
+The goal is a tool that tells what any software project does, whatever languages
+it is written in, and proves it where possible. So far, it is a first check for
+malice. It applies general rules to files of all kinds, and it understands one
+programming language in depth: Python.
+
+**A clean report does not prove that a project is safe.** Whoever knows the rules
+can write code that passes them; `examples/missed` has some that does. Reject bad
+projects early and decide what to read with the help of the report, then run the
+project in a sandbox (see below) all the same.
+
+## Installation
+
+code-scanner is written in Haskell and uses only libraries that come with the
+compiler. On Debian 13:
 
     sudo apt install ghc cabal-install
     cabal --config-file=/dev/null build
@@ -15,18 +27,13 @@ Debian 13:
 The option keeps cabal from asking Hackage for its package list, which is not
 needed.
 
-**A clean report does not prove that a project is safe.** Whoever knows the rules
-can write code that passes them; `examples/missed` has some that does. Use code-scanner
-to reject bad projects early and to decide what to read; then run the project in
-a sandbox (see below) all the same.
-
 ## Reading the report
 
 Findings are sorted by severity, the worst at the end:
 
 - `HIGH`: rarely has a harmless explanation. Read the code before anything else.
-- `MEDIUM`: common in malware, but also in honest code; or something that code-scanner
-  cannot analyze, such as machine code, archives and pickles.
+- `MEDIUM`: common in malware, but also in honest code; or something that cannot be
+  analyzed, such as machine code and archives.
 - `LOW`: what the project can do (start programs, use the network). A map for
   your own review: does a project like this need it?
 
@@ -35,19 +42,18 @@ scan failed.
 
 ## What it looks for
 
-- `ProjectRules.hs`: files that run by themselves (`.pth`, `setup.py`, git hooks
-  and configuration, VS Code tasks, `.envrc`, AI agent hooks), dependencies from
-  outside PyPI, bytecode, and files that are not what their name says.
-- `Language/Python`: Python code, including notebooks. Decoded or downloaded data
-  that gets executed, disguised lookups, work done on mere import or installation.
-- `TextRules.hs`: any text. Downloads piped to a shell, remote shells, drop sites,
-  public IP addresses, places that hold secrets or start programs, and hidden
-  characters.
+- `TextRules.hs`, in any text: downloads piped to a shell, remote shells, drop
+  sites, public IP addresses, places that hold secrets or start programs, and
+  hidden characters.
+- `ProjectRules.hs`, in any project: files that run by themselves (git hooks and
+  configuration, editor tasks, `.envrc`, AI agent hooks, installation scripts),
+  dependencies from unusual places, and files that are not what their name says.
+- `Language/Python`, in source code and notebooks: decoded or downloaded data that
+  gets executed, disguised lookups, work done on mere import or installation.
 
-It does not report access to files yet. It does not look for ordinary bugs, and
-it does not check the project's dependencies, though they run with the same
-rights. Once they are installed in a `.venv` inside the project (see below), scan
-it again to cover them.
+It does not report access to files yet. It does not look for ordinary bugs, and it
+does not fetch the project's dependencies, though they run with the same rights.
+Once they are installed inside the project, scan it again to cover them.
 
 ## Before you scan
 
@@ -57,8 +63,8 @@ its code.
 
 ## Running the project
 
-Work on a copy, as an unprivileged user, in a sandbox that sees nothing of your
-home directory. With `apt install bubblewrap python3-venv`:
+Work on a copy, as an unprivileged user, in a sandbox that sees neither your home
+directory nor the network. With `apt install bubblewrap`:
 
     box() {
         bwrap --unshare-all --die-with-parent --new-session --clearenv \
@@ -70,14 +76,11 @@ home directory. With `apt install bubblewrap python3-venv`:
     }
 
     cd copy-of-project
-    box python3 -m venv .venv
-    box --share-net --ro-bind /etc/resolv.conf /etc/resolv.conf \
-        .venv/bin/pip install --only-binary :all: -r requirements.txt
-    box .venv/bin/python main.py
+    box ./program
 
-Only the second step has network access. `--only-binary :all:` makes pip refuse
-source packages, whose `setup.py` would run at that point. Afterwards treat the
-copy as hostile: the project could have changed any file in it.
+Installing dependencies can run code too, so do that in the box as well. It needs
+the network: `box --share-net --ro-bind /etc/resolv.conf /etc/resolv.conf ...`.
+Afterwards treat the copy as hostile: the project could have changed any file in it.
 
 A sandbox shares your kernel. For a project that you have real doubts about, use
 a virtual machine without network access.
@@ -85,22 +88,22 @@ a virtual machine without network access.
 ## How it works
 
 `Scan.hs` reads the files and applies the rules, which are pure functions, to
-several files at once. Python code goes through our own lexer and parser
-(`src/Language/Python`). On the syntax tree, `Names.hs` finds out which system functions an
-expression may refer to, whatever they are called there, and `Origins.hs` which
-expressions carry decoded or downloaded data. Neither looks at scopes: they err
-towards reporting too much.
-
-Code that Python and code-scanner read differently would be a place to hide things, so
-`test/Oracle.hs` compares our syntax trees with those of Python itself.
+several files at once. Each supported language has a directory in `src/Language`
+with a parser of our own and rules for the syntax tree. For Python, `Names.hs` finds
+out which system functions an expression may refer to, whatever they are called
+there, and `Origins.hs` which expressions carry decoded or downloaded data. Neither
+looks at scopes: they err towards reporting too much.
 
 ## Tests
 
     cabal --config-file=/dev/null test
 
-They include the programs in `examples`, harmless samples of honest and of
-hostile code with the findings expected for each. To compare the parser with the
-installed Python on any code, here the standard library:
+They include the programs in `examples`, harmless samples of honest and of hostile
+code with the findings expected for each.
+
+Code that we read differently from the language itself would be a place to hide
+things. `test/Oracle.hs` therefore compares our syntax trees with those of the
+installed Python, for all source files below some directories:
 
     cabal --config-file=/dev/null run oracle -- /usr/lib/python3*
 
