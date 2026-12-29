@@ -14,11 +14,15 @@ common shared
 library
     import:           shared
     hs-source-dirs:   src
-    build-depends:    containers
+    build-depends:    array, bytestring, containers, deepseq, filepath
     exposed-modules:
+        File
+        Pattern
         Python.Lexer
         Python.Parser
         Python.Syntax
+        Report
+        TextRules
 
 -- Prints syntax trees for test/oracle.py, which compares them with CPython's.
 executable dump-ast
@@ -35,4 +39,6 @@ test-suite test
     other-modules:
         Check
         ParserTest
+        ReportTest
+        TextRulesTest
     build-depends:      pyvet
