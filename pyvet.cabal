@@ -18,8 +18,10 @@ library
     exposed-modules:
         File
         Pattern
+        ProjectRules
         Python.Lexer
         Python.Parser
+        Python.StandardNames
         Python.Syntax
         Report
         TextRules
@@ -39,6 +41,7 @@ test-suite test
     other-modules:
         Check
         ParserTest
+        ProjectRulesTest
         ReportTest
         TextRulesTest
-    build-depends:      pyvet
+    build-depends:      pyvet, bytestring
