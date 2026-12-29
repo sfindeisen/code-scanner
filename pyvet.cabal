@@ -17,12 +17,16 @@ library
     build-depends:    array, bytestring, containers, deepseq, filepath
     exposed-modules:
         File
+        Json
         Pattern
         ProjectRules
         Python.Lexer
+        Python.Names
+        Python.Origins
         Python.Parser
         Python.StandardNames
         Python.Syntax
+        PythonRules
         Report
         TextRules
 
@@ -42,6 +46,7 @@ test-suite test
         Check
         ParserTest
         ProjectRulesTest
+        PythonRulesTest
         ReportTest
         TextRulesTest
     build-depends:      pyvet, bytestring
