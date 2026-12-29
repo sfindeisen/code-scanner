@@ -43,6 +43,9 @@ parserChecks = group "parser" $
     [ equal "reads soft keywords as names" ["match", "case", "type"]
         [ name | Right tree <- [parseModule "match(x)\ncase = 1\ntype[x]"]
                , Expr _ (Name name) <- everyExpression (concatMap ownExpressions tree), name /= "x" ]
+    , equal "leaves comments out of the source that f\"{x=}\" shows" ["1 \n + 2 \n = \n "]
+        [ t | Right tree <- [parseModule "f\"\"\"{1 # a\n + 2 # b\n = # c\n }\"\"\""]
+            , Expr _ (Format (Literal t : _)) <- concatMap ownExpressions tree ]
     , equal "counts lines within strings and brackets" [1, 4, 6]
         [stmtLine s | Right tree <- [parseModule "'''a\nb\n'''\n(x,\ny)\nz"], s <- tree] ]
 

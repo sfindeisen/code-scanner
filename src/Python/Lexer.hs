@@ -229,11 +229,11 @@ formatText isRaw quote (Input line text) = go line text
 
 -- | Read a field after its opening brace. "{x=}" also yields its own source as text.
 formatField :: Bool -> Text -> Input -> Failable ([Fragment], Input)
-formatField isRaw quote opened@(Input _ text) = do
-    (tokens, end@(Input at t)) <- fieldTokens 0 opened
+formatField isRaw quote opened = do
+    (tokens, code, end@(Input at t)) <- fieldTokens opened
     let (source, Input line afterSource) = case T.stripPrefix "=" t of
             Just rest -> let (space, next) = skipSpace (Input at rest)
-                         in ([Plain (between text rest <> space)], next)
+                         in ([Plain (code <> "=" <> space)], next)
             Nothing -> ([], end)
     (conversion, afterConversion) <- case T.stripPrefix "!" afterSource of
         Just rest | Just (c, after) <- T.uncons (T.stripStart rest), c `elem` ['r', 's', 'a'] ->
@@ -261,24 +261,30 @@ skipSpace (Input line text)
     newLine = line + T.count "\n" space
     (more, next) = skipSpace (Input newLine (T.dropWhile (/= '\n') rest))
 
--- | Read a field's tokens, up to the "}", "!", ":" or "=" that ends its expression.
-fieldTokens :: Int -> Input -> Failable ([Token], Input)
-fieldTokens brackets (Input line text) = case T.uncons rest of
-    Nothing -> Left (line, "unterminated f-string")
-    Just ('\n', after) -> fieldTokens brackets (Input (line + 1) after)
-    Just ('#', after) -> fieldTokens brackets (Input line (T.dropWhile (/= '\n') after))
-    Just ('\\', after) | Just next <- T.stripPrefix "\n" after ->
-        fieldTokens brackets (Input (line + 1) next)
-    Just (c, after)
-        | brackets == 0, c `elem` ['}', ':'] || c `elem` ['!', '='] && T.take 1 after /= "=" ->
-            Right ([Token line End], Input line rest)
-        | brackets > maxBrackets -> Left (line, "too many nested brackets")
-    _ -> do
-        (token, next) <- oneToken (Input line rest)
-        (tokens, end) <- fieldTokens (nesting token brackets) next
-        pure (Token line token : tokens, end)
+-- | Read a field's tokens and its source without comments, up to the "}", "!", ":"
+-- or "=" that ends its expression.
+fieldTokens :: Input -> Failable ([Token], Text, Input)
+fieldTokens opened@(Input _ source) = go 0 source opened
   where
-    rest = T.dropWhile isBlank text
+    -- The source from "from" on has not been interrupted by a comment yet.
+    go brackets from (Input line text) = case T.uncons rest of
+        Nothing -> Left (line, "unterminated f-string")
+        Just ('\n', after) -> go brackets from (Input (line + 1) after)
+        Just ('#', after) -> do
+            let next = T.dropWhile (/= '\n') after
+            (tokens, code, end) <- go brackets next (Input line next)
+            pure (tokens, between from rest <> code, end)
+        Just ('\\', after) | Just next <- T.stripPrefix "\n" after ->
+            go brackets from (Input (line + 1) next)
+        Just (c, after)
+            | brackets == 0, c `elem` ['}', ':'] || c `elem` ['!', '='] && T.take 1 after /= "=" ->
+                Right ([Token line End], between from rest, Input line rest)
+            | brackets > maxBrackets -> Left (line, "too many nested brackets")
+        _ -> do
+            (token, next) <- oneToken (Input line rest)
+            (tokens, code, end) <- go (nesting token brackets) from next
+            pure (Token line token : tokens, code, end)
+      where rest = T.dropWhile isBlank text
 
 -- | Read a format specification, up to but not including the closing brace.
 formatSpec :: Bool -> Text -> Input -> Failable ([Fragment], Input)
