@@ -14,7 +14,7 @@ common shared
 library
     import:           shared
     hs-source-dirs:   src
-    build-depends:    array, bytestring, containers, deepseq, filepath
+    build-depends:    array, bytestring, containers, deepseq, directory, filepath, unix
     exposed-modules:
         File
         Json
@@ -28,7 +28,17 @@ library
         Python.Syntax
         PythonRules
         Report
+        Scan
         TextRules
+
+executable pyvet
+    import:           shared
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:    pyvet, unix
+    -- The scanned directory's name must not be read as an option of the run-time
+    -- system. Its stack is bounded, so hostile nesting cannot use up the memory.
+    ghc-options:      -rtsopts=ignoreAll "-with-rtsopts=-K512m -A16m"
 
 -- Prints syntax trees for test/oracle.py, which compares them with CPython's.
 executable dump-ast
@@ -48,5 +58,7 @@ test-suite test
         ProjectRulesTest
         PythonRulesTest
         ReportTest
+        ScanTest
         TextRulesTest
-    build-depends:      pyvet, bytestring
+    build-depends:      pyvet, bytestring, containers, directory, filepath, process, unix
+    build-tool-depends: pyvet:pyvet
