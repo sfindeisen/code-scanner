@@ -1,22 +1,22 @@
-# pyvet
+# code-scanner
 
-pyvet looks for signs of malicious code in a Python project that you received
+code-scanner looks for signs of malicious code in a Python project that you received
 from someone else, without running any of it:
 
-    pyvet DIR
+    code-scanner DIR
 
 It is written in Haskell and uses only libraries that come with the compiler. On
 Debian 13:
 
     sudo apt install ghc cabal-install
     cabal --config-file=/dev/null build
-    cp "$(cabal --config-file=/dev/null list-bin pyvet)" ~/.local/bin/
+    cp "$(cabal --config-file=/dev/null list-bin code-scanner)" ~/.local/bin/
 
 The option keeps cabal from asking Hackage for its package list, which is not
 needed.
 
 **A clean report does not prove that a project is safe.** Whoever knows the rules
-can write code that passes them; `examples/missed` has some that does. Use pyvet
+can write code that passes them; `examples/missed` has some that does. Use code-scanner
 to reject bad projects early and to decide what to read; then run the project in
 a sandbox (see below) all the same.
 
@@ -25,7 +25,7 @@ a sandbox (see below) all the same.
 Findings are sorted by severity, the worst at the end:
 
 - `HIGH`: rarely has a harmless explanation. Read the code before anything else.
-- `MEDIUM`: common in malware, but also in honest code; or something that pyvet
+- `MEDIUM`: common in malware, but also in honest code; or something that code-scanner
   cannot analyze, such as machine code, archives and pickles.
 - `LOW`: what the project can do (start programs, use the network). A map for
   your own review: does a project like this need it?
@@ -91,7 +91,7 @@ expression may refer to, whatever they are called there, and `Origins.hs` which
 expressions carry decoded or downloaded data. Neither looks at scopes: they err
 towards reporting too much.
 
-Code that Python and pyvet read differently would be a place to hide things, so
+Code that Python and code-scanner read differently would be a place to hide things, so
 `test/Oracle.hs` compares our syntax trees with those of Python itself.
 
 ## Tests

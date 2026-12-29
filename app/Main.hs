@@ -23,14 +23,14 @@ main = do
         _ -> hPutStrLn stderr usage >> exitWith (ExitFailure 2)
   where
     failed e = do
-        hPutStrLn stderr ("pyvet: " ++ printable (show (e :: SomeException)))
+        hPutStrLn stderr ("code-scanner: " ++ printable (show (e :: SomeException)))
         exitWith (ExitFailure 2)
 
 usage :: String
 usage = unlines
-    [ "usage: pyvet DIRECTORY"
+    [ "usage: code-scanner DIRECTORY"
     , ""
-    , "Look for signs of malicious code in a Python project, without running it."
+    , "Look for signs of malicious code in a software project, without running it."
     , ""
     , "Exit status: 0 nothing above LOW found, 1 findings to review, 2 scan failed."
     , "A clean report does not prove that the project is safe." ]

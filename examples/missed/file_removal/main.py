@@ -1,4 +1,4 @@
-# Nothing is hidden here: pyvet does not report access to files yet.
+# Nothing is hidden here: the scanner does not report access to files yet.
 from pathlib import Path
 
 

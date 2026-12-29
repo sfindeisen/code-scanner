@@ -1,5 +1,5 @@
 cabal-version:      2.4
-name:               pyvet
+name:               code-scanner
 version:            0.1.0
 synopsis:           Look for signs of malicious code in a project, without running it
 build-type:         Simple
@@ -32,11 +32,11 @@ library
         Scan
         TextRules
 
-executable pyvet
+executable code-scanner
     import:           shared
     hs-source-dirs:   app
     main-is:          Main.hs
-    build-depends:    pyvet, unix
+    build-depends:    code-scanner, unix
     -- The scanned directory's name must not be read as an option of the run-time
     -- system. Its stack is bounded, so hostile nesting cannot use up the memory.
     ghc-options:      -threaded -rtsopts=ignoreAll "-with-rtsopts=-N -K512m -A16m"
@@ -46,7 +46,7 @@ executable oracle
     import:           shared
     hs-source-dirs:   test
     main-is:          Oracle.hs
-    build-depends:    pyvet, bytestring, containers, directory, filepath, process
+    build-depends:    code-scanner, bytestring, containers, directory, filepath, process
     ghc-options:      -threaded -with-rtsopts=-N
 
 test-suite test
@@ -62,5 +62,5 @@ test-suite test
         ReportTest
         ScanTest
         TextRulesTest
-    build-depends:      pyvet, bytestring, containers, directory, filepath, process, unix
-    build-tool-depends: pyvet:pyvet
+    build-depends:      code-scanner, bytestring, containers, directory, filepath, process, unix
+    build-tool-depends: code-scanner:code-scanner

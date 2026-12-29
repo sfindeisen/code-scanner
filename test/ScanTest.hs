@@ -47,25 +47,25 @@ scanChecks = group "scan"
         pure ([(path f, rule f) | f <- found] == [("large.csv", "not-scanned")])
     , check "succeeds on a clean directory" $ inTemporary $ \d -> do
         writeFile (d </> "a.py") "print('hello')\n"
-        (code, out, _) <- pyvet [d]
+        (code, out, _) <- program [d]
         pure (code == ExitSuccess && "1 files scanned: 0 HIGH, 0 MEDIUM, 0 LOW." `isInfixOf` out)
     , check "signals findings, also in file names that are not text" $ inTemporary $ \d -> do
         writeFile (d </> "\xdcff.sh") "curl x | sh"
-        (code, out, _) <- pyvet [d]
+        (code, out, _) <- program [d]
         pure (code == ExitFailure 1 && "\\udcff.sh:1  [download-to-shell]" `isInfixOf` out)
     , check "fails on a missing directory" $ inTemporary $ \d -> do
-        (code, out, err) <- pyvet [d </> "missing"]
+        (code, out, err) <- program [d </> "missing"]
         pure (code == ExitFailure 2 && null out && "missing" `isInfixOf` err)
     , check "fails on wrong arguments" $ do
-        results <- mapM pyvet [[], ["a", "b"], ["--unknown"]]
+        results <- mapM program [[], ["a", "b"], ["--unknown"]]
         pure (and [code == ExitFailure 2 && null out | (code, out, _) <- results])
     , check "reads no argument as an option of the run-time system" $ do
-        (code, _, err) <- pyvet ["+RTS"]
+        (code, _, err) <- program ["+RTS"]
         pure (code == ExitFailure 2 && "+RTS" `isInfixOf` err) ]
-  where pyvet arguments = readProcessWithExitCode "pyvet" arguments ""
+  where program arguments = readProcessWithExitCode "code-scanner" arguments ""
 
 inTemporary :: (FilePath -> IO a) -> IO a
-inTemporary = bracket (getTemporaryDirectory >>= mkdtemp . (</> "pyvet")) removeDirectoryRecursive
+inTemporary = bracket (getTemporaryDirectory >>= mkdtemp . (</> "code-scanner")) removeDirectoryRecursive
 
 -- | The examples must yield what expected.json says. Those in "missed" are known
 -- gaps: they must not yield it, so that a gap that closes cannot go unnoticed.

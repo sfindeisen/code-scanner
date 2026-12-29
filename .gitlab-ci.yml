@@ -1,4 +1,4 @@
-# Builds and tests pyvet with the Haskell compiler of the current Debian release.
+# Builds and tests code-scanner with the Haskell compiler of the current Debian release.
 # All libraries come with it, so nothing is downloaded from Hackage.
 #
 # The job runs automatically on master; on any other branch it is manual.

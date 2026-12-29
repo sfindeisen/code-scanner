@@ -1,19 +1,21 @@
 # Examples
 
-Small programs with known behavior, to measure pyvet against. All are harmless:
-the hostile ones use the methods of malware, but at most print `inert`.
+Small programs with known behavior, to measure the scanner against. They are input
+to its tests, not part of it, and written in the only programming language that it
+understands so far, Python. All are harmless: the hostile ones use the methods of
+malware, but at most print `inert`.
 
 - `honest`: ordinary programs.
-- `hostile`: what pyvet must report.
-- `missed`: what pyvet should report but does not yet. The tests expect these to
-  fail; once one is detected, they ask you to move it to `hostile`.
+- `hostile`: what the scanner must report.
+- `missed`: what the scanner should report but does not yet. The tests expect these
+  to fail; once one is detected, they ask you to move it to `hostile`.
 
 `expected.json` lists, for each example, the rules that should report it and the
 worst severity of each.
 
 ## What the programs really do
 
-The table states the truth, not what pyvet finds. "Any" means that the source
+The table states the truth, not what the scanner finds. "Any" means that the source
 alone cannot tell.
 
 | Example | Files | Network | Programs | Always stops |
