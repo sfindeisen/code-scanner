@@ -38,7 +38,7 @@ executable pyvet
     build-depends:    pyvet, unix
     -- The scanned directory's name must not be read as an option of the run-time
     -- system. Its stack is bounded, so hostile nesting cannot use up the memory.
-    ghc-options:      -rtsopts=ignoreAll "-with-rtsopts=-K512m -A16m"
+    ghc-options:      -threaded -rtsopts=ignoreAll "-with-rtsopts=-N -K512m -A16m"
 
 -- Prints syntax trees for test/oracle.py, which compares them with CPython's.
 executable dump-ast

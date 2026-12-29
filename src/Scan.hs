@@ -1,11 +1,14 @@
-{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE LambdaCase, ScopedTypeVariables #-}
 -- | Reads a project and applies all rules to it.
 module Scan (scan) where
 
+import Control.Concurrent
 import Control.DeepSeq (force)
 import Control.Exception
+import Control.Monad (replicateM_)
 import qualified Data.ByteString as B
-import Data.List (isPrefixOf, sort)
+import Data.Either (partitionEithers)
+import Data.List (isPrefixOf, sort, uncons)
 import qualified Data.Text as T
 import System.Directory (canonicalizePath, listDirectory)
 import System.FilePath (splitDirectories, (</>))
@@ -26,27 +29,38 @@ scan :: FilePath -> IO (Int, [Finding])
 scan directory = do
     root <- canonicalizePath directory
     names <- listDirectory root
-    total <$> mapM (scanEntry root) (sort names)
+    (unread, files) <- partitionEithers . concat <$> mapM (entries root) (sort names)
+    found <- inParallel (scanFile root) files
+    pure (length [() | Right _ <- found], unread ++ concatMap (either pure id) found)
 
-total :: [(Int, [Finding])] -> (Int, [Finding])
-total results = let (counts, found) = unzip results in (sum counts, concat found)
-
-scanEntry :: FilePath -> FilePath -> IO (Int, [Finding])
-scanEntry root name = (status >>= scanAs) `catch` \(e :: IOException) ->
-    pure (0, [notScanned (ioeGetErrorString e)])
+-- | The regular files at or below a path, and findings about whatever else is there.
+entries :: FilePath -> FilePath -> IO [Either Finding FilePath]
+entries root name = orNotScanned name (getSymbolicLinkStatus full >>= list) >>= \case
+    Left problem -> pure [Left problem]
+    Right found -> pure found
   where
     full = root </> name
-    status = getSymbolicLinkStatus full
-    notScanned = finding MEDIUM "not-scanned" name
-    scanAs s
-        | isSymbolicLink s = (,) 0 <$> checkSymlink root name
-        | isDirectory s = do
-            names <- listDirectory full
-            total <$> mapM (scanEntry root . (name </>)) (sort names)
-        | isRegularFile s = do
-            found <- scanFile root name
-            pure (length found `seq` (1, found))
-        | otherwise = pure (0, [notScanned "device, socket or FIFO"])
+    list s
+        | isSymbolicLink s = map Left <$> checkSymlink root name
+        | isDirectory s = listDirectory full >>= fmap concat . mapM (entries root . (name </>)) . sort
+        | isRegularFile s = pure [Right name]
+        | otherwise = pure [Left (finding MEDIUM "not-scanned" name "device, socket or FIFO")]
+
+-- | Turn a failure to read a file into a finding.
+orNotScanned :: FilePath -> IO a -> IO (Either Finding a)
+orNotScanned name action = (Right <$> action) `catch` \(e :: IOException) ->
+    pure (Left (finding MEDIUM "not-scanned" name (ioeGetErrorString e)))
+
+-- | Apply an action to all items, using all processors. The results keep their order.
+inParallel :: (a -> IO b) -> [a] -> IO [b]
+inParallel action items = do
+    slots <- mapM (\item -> (,) item <$> newEmptyMVar) items
+    queue <- newMVar slots
+    let work = modifyMVar queue (pure . maybe ([], Nothing) (\(next, rest) -> (rest, Just next)) . uncons)
+            >>= mapM_ (\(item, slot) -> action item >>= putMVar slot >> work)
+    workers <- getNumCapabilities
+    replicateM_ workers (forkIO work)
+    mapM (takeMVar . snd) slots
 
 checkSymlink :: FilePath -> FilePath -> IO [Finding]
 checkSymlink root name = do
@@ -57,8 +71,8 @@ checkSymlink root name = do
 maxBytes :: Int
 maxBytes = 10 * 1024 * 1024
 
-scanFile :: FilePath -> FilePath -> IO [Finding]
-scanFile root name = do
+scanFile :: FilePath -> FilePath -> IO (Either Finding [Finding])
+scanFile root name = orNotScanned name $ do
     bytes <- withBinaryFile (root </> name) ReadMode $ \h -> do
         size <- hFileSize h
         B.hGet h (fromInteger (min (toInteger maxBytes) size + 1))

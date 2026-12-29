@@ -1,6 +1,6 @@
 module Main (main) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (SomeException, try)
 import Data.List (intercalate)
 import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding)
 import System.Environment (getArgs)
@@ -23,7 +23,7 @@ main = do
         _ -> hPutStrLn stderr usage >> exitWith (ExitFailure 2)
   where
     failed e = do
-        hPutStrLn stderr ("pyvet: " ++ printable (show (e :: IOException)))
+        hPutStrLn stderr ("pyvet: " ++ printable (show (e :: SomeException)))
         exitWith (ExitFailure 2)
 
 usage :: String
