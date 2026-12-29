@@ -1,0 +1,38 @@
+cabal-version:      2.4
+name:               pyvet
+version:            0.1.0
+synopsis:           Look for signs of malicious code in a project, without running it
+build-type:         Simple
+
+-- Only libraries that ship with GHC: a tool that vets untrusted code should not
+-- begin by downloading more of it.
+common shared
+    default-language: Haskell2010
+    ghc-options:      -Wall -O2
+    build-depends:    base >=4.17 && <5, text
+
+library
+    import:           shared
+    hs-source-dirs:   src
+    build-depends:    containers
+    exposed-modules:
+        Python.Lexer
+        Python.Parser
+        Python.Syntax
+
+-- Prints syntax trees for test/oracle.py, which compares them with CPython's.
+executable dump-ast
+    import:           shared
+    hs-source-dirs:   test
+    main-is:          DumpAst.hs
+    build-depends:    pyvet
+
+test-suite test
+    import:             shared
+    type:               exitcode-stdio-1.0
+    hs-source-dirs:     test
+    main-is:            Main.hs
+    other-modules:
+        Check
+        ParserTest
+    build-depends:      pyvet
