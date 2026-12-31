@@ -42,6 +42,9 @@ pythonChecks = group "python" $ concat
           ++ [T.pack ("b" ++ show n ++ " = b" ++ show (n + 1)) | n <- [0 .. 19999 :: Int]]
           ++ ["b20000 = chr(1)", "exec(b0)"] ] ]
 
+checkPython :: File -> [Finding]
+checkPython = fst . checkFile
+
 worst :: FilePath -> Text -> Maybe (Severity, String)
 worst name code = case [(severity f, rule f) | f <- findingsIn name code] of
     [] -> Nothing

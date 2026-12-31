@@ -3,6 +3,7 @@ module Main (main) where
 import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding)
 
 import Check
+import LanguagesTest
 import ParserTest
 import ProjectRulesTest
 import PythonRulesTest
@@ -18,4 +19,4 @@ main = do
     examples <- exampleChecks
     runChecks $ concat
         [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, shellChecks
-        , scanChecks, examples ]
+        , languagesChecks, scanChecks, examples ]

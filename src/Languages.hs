@@ -5,11 +5,12 @@ import qualified Data.Text as T
 
 import Embedded
 import File
+import qualified Language.Python.Rules as Python
 import qualified Language.Shell.Rules as Shell
 import Report
 
 checkCode :: File -> [Finding]
-checkCode file = withSnippets maxDepth (T.length (text file)) (Shell.checkFile file)
+checkCode file = concatMap (withSnippets maxDepth (T.length (text file))) [Python.checkFile file, Shell.checkFile file]
   where maxDepth = 5
 
 -- | Check the pieces of code within some code, too, given the length of the latter.
@@ -27,4 +28,5 @@ withSnippets depth size (found, snippets) = found ++ concat
 checkSnippet :: Snippet -> ([Finding], [Snippet])
 checkSnippet s = case snippetLanguage s of
     Shell -> Shell.checkSource (snippetPath s) (snippetCode s)
-    _ -> ([], [])
+    Python -> Python.checkSnippet (snippetPath s) (snippetCode s)
+    OtherLanguage -> ([], [])

@@ -15,7 +15,6 @@ import System.IO.Error (ioeGetErrorString)
 import System.Posix.Files
 
 import File
-import Language.Python.Rules (checkPython)
 import Languages (checkCode)
 import Parallel
 import ProjectRules (checkProject)
@@ -66,7 +65,7 @@ scanFile root name = orNotScanned name $ do
         size <- hFileSize h
         B.hGet h (fromInteger (min (toInteger maxBytes) size + 1))
     let file = makeFile name (B.take maxBytes bytes) (B.length bytes > maxBytes)
-    concat <$> mapM (guarded . ($ file)) [checkProject, checkText, checkPython, checkCode]
+    concat <$> mapM (guarded . ($ file)) [checkProject, checkText, checkCode]
   where
     -- A crafted file must not end the scan.
     guarded found = evaluate (force found) `catches`

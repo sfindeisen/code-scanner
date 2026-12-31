@@ -55,8 +55,9 @@ scan failed.
   network, disguised program names, destruction, protections switched off, traces
   removed.
 
-Shell commands in makefiles, Dockerfiles and the configuration of CI services only
-get the general rules so far.
+Code within code counts, too: a shell command in a Python program, for instance, or
+a Python program in a shell script. Shell commands in makefiles, Dockerfiles and the
+configuration of CI services only get the general rules so far.
 
 It does not report access to files yet. It does not look for ordinary bugs, and it
 does not fetch the project's dependencies, though they run with the same rights.
@@ -101,7 +102,8 @@ out which system functions an expression may refer to, whatever they are called
 there, and `Origins.hs` which expressions carry decoded or downloaded data. For the
 shell, `Values.hs` finds out what words may expand to, and `Flow.hs` where decoded,
 downloaded and secret data goes. All of them ignore in which order statements run:
-they err towards reporting too much.
+they err towards reporting too much. `Languages.hs` passes code within code on to the
+rules of its language.
 
 ## Tests
 

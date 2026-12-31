@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Rules for Python code, found by parsing it. The code never runs.
-module Language.Python.Rules (checkPython) where
+module Language.Python.Rules (checkFile, checkSnippet) where
 
 import Data.Array (Array, bounds, inRange, listArray, (!))
 import qualified Data.ByteString.Char8 as B
@@ -13,8 +13,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 
+import Embedded
 import File
 import Json
+import Language.Python.Commands
 import Language.Python.Names
 import Language.Python.Origins
 import Language.Python.Parser
@@ -23,13 +25,13 @@ import ProjectRules (isInstallScript)
 import Report
 import TextRules (contentFindings)
 
-checkPython :: File -> [Finding]
-checkPython file
+checkFile :: File -> ([Finding], [Snippet])
+checkFile file
     | suffix name == ".ipynb" = checkNotebook name (text file)
-    | not (isText file && (suffix name `elem` [".py", ".pyw"] || hasPythonShebang)) = []
-    | not isUsual = [(finding MEDIUM "hidden-text" name
-        "unusual encoding: Python may read other code than you see") { excerpt = encoding }]
-    | isUnicode && not (isUtf8 file) = [notParsed name "it is not valid UTF-8"]
+    | not (isText file && (suffix name `elem` [".py", ".pyw"] || hasPythonShebang)) = ([], [])
+    | not isUsual = only (finding MEDIUM "hidden-text" name
+        "unusual encoding: Python may read other code than you see") { excerpt = encoding }
+    | isUnicode && not (isUtf8 file) = only (notParsed name "it is not valid UTF-8")
     | otherwise = checkSource name source
   where
     name = filePath file
@@ -66,18 +68,21 @@ declaredEncoding t = fromMaybe "utf-8" $
 notParsed :: FilePath -> String -> Finding
 notParsed name reason = finding MEDIUM "not-scanned" name ("cannot be parsed as Python: " ++ reason)
 
-checkNotebook :: FilePath -> Text -> [Finding]
-checkNotebook name t = maybe [finding MEDIUM "not-scanned" name "invalid notebook"] concat $ do
+only :: Finding -> ([Finding], [Snippet])
+only f = ([f], [])
+
+checkNotebook :: FilePath -> Text -> ([Finding], [Snippet])
+checkNotebook name t = maybe (only (finding MEDIUM "not-scanned" name "invalid notebook")) mconcat $ do
     Object notebook <- parseJson t
     Array cells <- Map.lookup "cells" notebook
     traverse checkCell (zip [1 :: Int ..] cells)
   where
     checkCell (number, Object cell) = do
         Text which <- Map.lookup "cell_type" cell
-        if which /= "code" then Just [] else do
+        if which /= "code" then Just mempty else do
             code <- Map.lookup "source" cell >>= joined
             -- "%%" starts a cell in another language: the text rules cover it.
-            Just (if "%%" `T.isPrefixOf` code then [] else
+            Just (if "%%" `T.isPrefixOf` code then mempty else
                 checkSource (name ++ "[" ++ show number ++ "]") (withoutCommands (normalizeNewlines code)))
     checkCell _ = Nothing
     joined (Text code) = Just code
@@ -90,10 +95,16 @@ checkNotebook name t = maybe [finding MEDIUM "not-scanned" name "invalid noteboo
       where (blanks, rest) = T.span (`elem` [' ', '\t']) l
 
 -- | Check source whose only line break is "\n".
-checkSource :: FilePath -> Text -> [Finding]
+checkSource :: FilePath -> Text -> ([Finding], [Snippet])
 checkSource name source = case parseModule source of
-    Left e -> [(notParsed name (errorMessage e)) { line = Just (errorLine e) }]
-    Right tree -> checkModule name (quoteLine source) tree
+    Left e -> only (notParsed name (errorMessage e)) { line = Just (errorLine e) }
+    Right tree -> checkModule name (quoteLine source) (timedExpressions tree) tree
+
+-- | Check a program within other code, which no module imports.
+checkSnippet :: FilePath -> Text -> ([Finding], [Snippet])
+checkSnippet name source = case parseModule source of
+    Left e -> only (notParsed name (errorMessage e))
+    Right tree -> checkModule name (quoteLine source) [(False, e) | (_, e) <- timedExpressions tree] tree
 
 quoteLine :: Text -> Int -> Text
 quoteLine source = \at -> if inRange (bounds quoted) at then T.copy (T.take 1000 (quoted ! at)) else ""
@@ -101,14 +112,18 @@ quoteLine source = \at -> if inRange (bounds quoted) at then T.copy (T.take 1000
     found = T.splitOn "\n" source
     quoted = listArray (1, length found) found :: Array Int Text
 
-checkModule :: FilePath -> (Int -> Text) -> Module -> [Finding]
-checkModule name quote tree =
-    [ Finding s r name m (Just (exprLine e)) (quote (exprLine e))
-    | (isImmediate, e) <- timed, (s, r, m) <- checkExpression context isImmediate e ]
-    ++ concat [checkLiteral name (exprLine e) isBytes t | (_, e) <- timed, (isBytes, t) <- literals e]
+checkModule :: FilePath -> (Int -> Text) -> [(Bool, Expr)] -> Module -> ([Finding], [Snippet])
+checkModule name quote timed tree = (found, commands)
   where
-    timed = timedExpressions tree
-    known = bindings (everyStatement tree)
+    found = [ Finding s r name m (Just (exprLine e)) (quote (exprLine e))
+            | (isImmediate, e) <- timed, (s, r, m) <- checkExpression context isImmediate e ]
+        ++ concat [checkLiteral name (exprLine e) isBytes t | (_, e) <- timed, (isBytes, t) <- literals e]
+    commands = [ Snippet Shell name (exprLine e) command
+               | (_, e) <- timed, Call function arguments <- [shape e], Process `Set.member` effects known function
+               , command <- shellCommands assigned arguments ]
+    statements = everyStatement tree
+    known = bindings statements
+    assigned = constants statements
     context = Context known (carriers known tree) (isInstallScript name)
 
 -- | All expressions of a module, and whether they are evaluated on mere import.

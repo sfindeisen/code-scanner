@@ -19,6 +19,7 @@ library
         Embedded
         File
         Json
+        Language.Python.Commands
         Language.Python.Lexer
         Language.Python.Names
         Language.Python.Origins
@@ -65,6 +66,7 @@ test-suite test
     main-is:            Main.hs
     other-modules:
         Check
+        LanguagesTest
         ParserTest
         ProjectRulesTest
         PythonRulesTest
