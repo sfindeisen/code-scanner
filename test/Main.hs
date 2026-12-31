@@ -8,6 +8,7 @@ import ProjectRulesTest
 import PythonRulesTest
 import ReportTest
 import ScanTest
+import ShellParserTest
 import TextRulesTest
 
 main :: IO ()
@@ -15,4 +16,5 @@ main = do
     mkTextEncoding "UTF-8//ROUNDTRIP" >>= setFileSystemEncoding
     examples <- exampleChecks
     runChecks $ concat
-        [parserChecks, reportChecks, textChecks, projectChecks, pythonChecks, scanChecks, examples]
+        [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, scanChecks
+        , examples ]

@@ -1,7 +1,7 @@
 -- | Compares our parsers with those of the languages themselves.
 --
--- Reads every Python file below the given directories. Files that Python rejects are
--- skipped, since there is nothing to compare with.
+-- Checks every Python file and shell script below the given directories. Files that
+-- Python or bash reject are skipped, since there is nothing to compare with.
 module Main (main) where
 
 import Control.Monad (filterM)
@@ -15,8 +15,10 @@ import System.FilePath ((</>))
 import System.IO
 
 import File
+import Language.Shell.Rules (isShellScript)
 import Parallel
 import PythonOracle
+import ShellOracle
 
 main :: IO ()
 main = do
@@ -47,4 +49,5 @@ compareFile name = do
     file <- (\bytes -> makeFile name bytes False) <$> B.readFile name
     case () of
         _ | suffix name == ".py" -> (: []) <$> comparePython file
+          | isShellScript file -> (: []) <$> compareShell file
           | otherwise -> pure []

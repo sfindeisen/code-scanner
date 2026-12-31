@@ -16,5 +16,6 @@ test:
   script:
     - cabal --config-file=/dev/null build all
     - cabal --config-file=/dev/null test --test-show-details=failures
-    # Our parser must read Python's standard library exactly like Python does.
-    - cabal --config-file=/dev/null run oracle -- /usr/lib/python3*
+    # Our parsers must read the system's Python files and shell scripts exactly like
+    # Python and bash do.
+    - cabal --config-file=/dev/null run oracle -- /usr/lib/python3* /usr/bin /usr/sbin /usr/share /etc

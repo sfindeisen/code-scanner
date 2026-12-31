@@ -25,6 +25,9 @@ library
         Language.Python.Rules
         Language.Python.StandardNames
         Language.Python.Syntax
+        Language.Shell.Parser
+        Language.Shell.Rules
+        Language.Shell.Syntax
         Parallel
         Pattern
         ProjectRules
@@ -46,7 +49,7 @@ executable oracle
     import:           shared
     hs-source-dirs:   test
     main-is:          Oracle.hs
-    other-modules:    PythonOracle
+    other-modules:    PythonOracle, ShellOracle
     build-depends:    code-scanner, bytestring, containers, directory, filepath, process
     ghc-options:      -threaded -with-rtsopts=-N
 
@@ -62,6 +65,7 @@ test-suite test
         PythonRulesTest
         ReportTest
         ScanTest
+        ShellParserTest
         TextRulesTest
     build-depends:      code-scanner, bytestring, containers, directory, filepath, process, unix
     build-tool-depends: code-scanner:code-scanner
