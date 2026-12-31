@@ -46,6 +46,7 @@ executable oracle
     import:           shared
     hs-source-dirs:   test
     main-is:          Oracle.hs
+    other-modules:    PythonOracle
     build-depends:    code-scanner, bytestring, containers, directory, filepath, process
     ghc-options:      -threaded -with-rtsopts=-N
 
