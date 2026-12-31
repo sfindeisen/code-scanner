@@ -5,7 +5,7 @@
 -- so there is no separate lexer. The parser may accept what bash rejects. What bash
 -- accepts must get the same meaning, or code could hide in the difference;
 -- test/Oracle.hs checks this.
-module Language.Shell.Parser (SyntaxError (..), parseScript) where
+module Language.Shell.Parser (SyntaxError (..), decoded, parseScript) where
 
 import Control.Monad
 import Data.Bits (shiftL, (.|.))

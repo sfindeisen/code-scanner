@@ -7,8 +7,8 @@ received from someone else, without running any of it:
 
 The goal is a tool that tells what any software project does, whatever languages
 it is written in, and proves it where possible. So far, it is a first check for
-malice. It applies general rules to files of all kinds, and it understands one
-programming language in depth: Python.
+malice. It applies general rules to files of all kinds, and it understands two
+languages in depth: Python and the shell (sh, bash and the like).
 
 **A clean report does not prove that a project is safe.** Whoever knows the rules
 can write code that passes them; `examples/missed` has some that does. Reject bad
@@ -50,6 +50,13 @@ scan failed.
   dependencies from unusual places, and files that are not what their name says.
 - `Language/Python`, in source code and notebooks: decoded or downloaded data that
   gets executed, disguised lookups, work done on mere import or installation.
+- `Language/Shell`, in scripts: decoded or downloaded data that gets executed, by
+  whatever detour through variables, functions and files; secrets sent over the
+  network, disguised program names, destruction, protections switched off, traces
+  removed.
+
+Shell commands in makefiles, Dockerfiles and the configuration of CI services only
+get the general rules so far.
 
 It does not report access to files yet. It does not look for ordinary bugs, and it
 does not fetch the project's dependencies, though they run with the same rights.
@@ -91,8 +98,10 @@ a virtual machine without network access.
 several files at once. Each supported language has a directory in `src/Language`
 with a parser of our own and rules for the syntax tree. For Python, `Names.hs` finds
 out which system functions an expression may refer to, whatever they are called
-there, and `Origins.hs` which expressions carry decoded or downloaded data. Neither
-looks at scopes: they err towards reporting too much.
+there, and `Origins.hs` which expressions carry decoded or downloaded data. For the
+shell, `Values.hs` finds out what words may expand to, and `Flow.hs` where decoded,
+downloaded and secret data goes. All of them ignore in which order statements run:
+they err towards reporting too much.
 
 ## Tests
 
@@ -103,8 +112,9 @@ code with the findings expected for each.
 
 Code that we read differently from the language itself would be a place to hide
 things. `test/Oracle.hs` therefore compares our syntax trees with those of the
-installed Python, for all source files below some directories:
+installed Python and bash, for all source files below some directories, without
+running them:
 
-    cabal --config-file=/dev/null run oracle -- /usr/lib/python3*
+    cabal --config-file=/dev/null run oracle -- /usr/lib/python3* /usr/bin
 
 In GitLab, `.gitlab-ci.yml` runs both on every push to master.

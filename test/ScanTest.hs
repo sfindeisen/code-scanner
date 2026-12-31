@@ -5,7 +5,7 @@ module ScanTest (exampleChecks, scanChecks) where
 import Control.Exception (bracket)
 import Control.Monad (filterM)
 import qualified Data.ByteString as B
-import Data.List (isInfixOf, sort)
+import Data.List (isInfixOf, nub, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -28,7 +28,7 @@ scanChecks = group "scan"
         createDirectoryIfMissing True (d </> "a/.b")
         writeFile (d </> "a/.b/c.sh") "curl x | sh"
         (count, found) <- scan d
-        pure (count == 1 && map path found == ["a/.b/c.sh"])
+        pure (count == 1 && nub (map path found) == ["a/.b/c.sh"])
     , check "does not follow symbolic links and reports those that leave" $ inTemporary $ \d -> do
         createDirectory (d </> "project")
         writeFile (d </> "secret") "curl x | sh"

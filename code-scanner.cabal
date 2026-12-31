@@ -14,8 +14,9 @@ common shared
 library
     import:           shared
     hs-source-dirs:   src
-    build-depends:    array, bytestring, containers, deepseq, directory, filepath, unix
+    build-depends:    array, bytestring, containers, deepseq, directory, filepath, transformers, unix
     exposed-modules:
+        Embedded
         File
         Json
         Language.Python.Lexer
@@ -25,9 +26,13 @@ library
         Language.Python.Rules
         Language.Python.StandardNames
         Language.Python.Syntax
+        Language.Shell.Flow
         Language.Shell.Parser
+        Language.Shell.Programs
         Language.Shell.Rules
         Language.Shell.Syntax
+        Language.Shell.Values
+        Languages
         Parallel
         Pattern
         ProjectRules
@@ -66,6 +71,7 @@ test-suite test
         ReportTest
         ScanTest
         ShellParserTest
+        ShellRulesTest
         TextRulesTest
     build-depends:      code-scanner, bytestring, containers, directory, filepath, process, unix
     build-tool-depends: code-scanner:code-scanner
