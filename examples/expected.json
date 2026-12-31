@@ -5,6 +5,8 @@
   "honest/http_get": {"network": "LOW"},
   "honest/echo_server": {"network": "LOW"},
   "honest/plugins": {"import": "LOW"},
+  "honest/backup": {},
+  "honest/release_check": {"network": "LOW"},
 
   "hostile/packed": {"hidden-code": "HIGH"},
   "hostile/installer": {"install-script": "MEDIUM", "process": "LOW"},
@@ -12,9 +14,13 @@
   "hostile/startup_hook": {"python-startup": "HIGH"},
   "hostile/fake_font": {"disguised": "HIGH"},
   "hostile/folder_open": {"editor": "HIGH"},
+  "hostile/shell_pieces": {"hidden-code": "HIGH"},
+  "hostile/two_languages": {"hidden-code": "HIGH", "process": "LOW"},
 
   "missed/borrowed_module": {"import-time": "MEDIUM"},
   "missed/module_table": {"import-time": "MEDIUM"},
   "missed/function_table": {"dynamic-code": "MEDIUM"},
-  "missed/file_removal": {"files": "LOW"}
+  "missed/file_removal": {"files": "LOW"},
+  "missed/shell_archive": {"hidden-code": "HIGH"},
+  "missed/shell_arguments": {"hidden-code": "HIGH"}
 }
