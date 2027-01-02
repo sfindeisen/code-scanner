@@ -3,7 +3,9 @@
 module Django.Routes (Route (..), routesOf, simplifyRegex) where
 
 import Data.Char (isAlphaNum)
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Containers.ListUtils (nubOrdOn)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -14,110 +16,135 @@ import Django.Site
 import Django.Views
 import Language.Python.Project
 import Language.Python.Syntax
+import Shown
 
-data Route = Route
-    { routePath :: !Text
-    , routeView :: View
-    , routeName :: Maybe Text
-    }
+data Route = Route { routePath :: !Text, routeView :: View }
 
--- | The lists around an entry. One that includes itself, as in
--- "urlpatterns = [path(PREFIX, include(urlpatterns))]", means its former value.
-type Enclosing = Set Target
+-- | What surrounds an entry: the URL so far, and the lists that contain it. A list that
+-- includes itself, as in "urlpatterns = [path(PREFIX, include(urlpatterns))]", means its
+-- former value.
+data Around = Around { prefix :: !Text, lists :: Set Target }
 
+-- | The views registered with each router, with the module that does so.
+type Registered = Map Target [(PythonModule, [Argument])]
+
+-- | The routes in an order close to that of the code. Every entry and every inclusion
+-- yields at least one, so that nothing is left out silently. A few lines can include each
+-- other an astronomical number of times: take no more than you need.
 routesOf :: Site -> [Route]
-routesOf site = concatMap (moduleRoutes site Set.empty "/") (if null configured then conventional else configured)
+routesOf site = concatMap ofRoot roots ++ concat [moduleRoutes site registered (Around "/" Set.empty) m | null roots, m <- conventional]
   where
-    configured = take 1
-        [ m | root <- stringSetting site "ROOT_URLCONF", settings <- take 1 (settingModules site)
-            , Just t <- [locate (project site) settings root], Just m <- [located (project site) t] ]
+    roots = nubOrdOn fst
+        [ (t, e) | (m, e) <- setting site "ROOT_URLCONF"
+        , t <- case shape e of { Str name -> locate (project site) m name; _ -> [Unknown] } ]
+    ofRoot (t, e) = case t of
+        ModuleAt p | Just m <- moduleAt (project site) p -> moduleRoutes site registered (Around "/" Set.empty) m
+        _ -> [Route "/" (computed ("ROOT_URLCONF: " <> case shape e of { Str name -> named name; _ -> "computed" }))]
     -- An app that is made for other projects has no root.
-    conventional = [m | m <- codeModules (project site), takeFileName (modulePath m) == "urls.py"]
+    conventional = [m | m <- projectModules (project site), takeFileName (modulePath m) == "urls.py"]
+    registered = Map.fromListWith (flip (++))
+        [ (t, [(m, arguments)])
+        | m <- projectModules (project site), s <- everyStatement (moduleTree m)
+        , Expr _ (Call (Expr _ (Attribute router "register")) arguments) <- everyExpression (ownExpressions s)
+        , t@(Object _ _) <- targets (project site) m router ]
 
-moduleRoutes :: Site -> Enclosing -> Text -> PythonModule -> [Route]
-moduleRoutes site around prefix m = listRoutes site around prefix m (Expr 0 (Name "urlpatterns"))
+moduleRoutes :: Site -> Registered -> Around -> PythonModule -> [Route]
+moduleRoutes site registered around m = listRoutes site registered around m (Expr 0 (Name "urlpatterns"))
 
-listRoutes :: Site -> Enclosing -> Text -> PythonModule -> Expr -> [Route]
-listRoutes site around prefix m list = case target (project site) m list of
-    Just t@(Object _ _) | t `Set.member` around -> []
-                        | otherwise -> entriesWithin (Set.insert t around)
-    _ -> entriesWithin around
-  where entriesWithin around' = concat [entryRoutes site around' prefix m' e | (m', e) <- elements (project site) m list]
-
-entryRoutes :: Site -> Enclosing -> Text -> PythonModule -> Expr -> [Route]
-entryRoutes site around prefix m e = case shape e of
-    Call f arguments -> case (calledName site m f, [v | Positional v <- arguments]) of
-        ("path", route : view : rest) -> entry arguments (patternText site m route) view rest
-        ("re_path", route : view : rest) -> entry arguments (simplifyRegex (patternText site m route)) view rest
-        ("url", route : view : rest) -> entry arguments (simplifyRegex (patternText site m route)) view rest
-        ("i18n_patterns", items) -> concatMap (listRoutes site around (prefix <> "<language>/") m . asList) items
-        ("format_suffix_patterns", items) -> concatMap (listRoutes site around prefix m) (take 1 items)
-        -- Files, in development only.
-        ("static", _) -> []
-        ("staticfiles_urlpatterns", _) -> []
-        (name, _) -> [Route prefix (computed name) Nothing]
-    Attribute router "urls" -> routerRoutes site prefix m router
-    _ -> [Route prefix (computed (describeExpression site m e)) Nothing]
+listRoutes :: Site -> Registered -> Around -> PythonModule -> Expr -> [Route]
+listRoutes site registered around m list
+    | any (`Set.member` lists around) names = []
+    | null found = [Route (prefix around) (computed "nothing")]
+    | otherwise = found
   where
-    asList v = case shape v of { Call _ _ -> v { shape = Collection List [v] }; _ -> v }
-    entry arguments route view rest = included site around (prefix <> route) m view $
-        listToMaybe ([n | Named "name" (Expr _ (Str n)) <- arguments] ++ [n | Expr _ (Str n) <- drop 1 rest])
+    names = [t | t@(Object _ _) <- targets (project site) m list]
+    found = concat [entryRoutes site registered around { lists = foldr Set.insert (lists around) names } m' e | (m', e) <- elements (project site) m list]
+
+entryRoutes :: Site -> Registered -> Around -> PythonModule -> Expr -> [Route]
+entryRoutes site registered around m e = case shape e of
+    Call f arguments -> case (calledName site m f, arguments) of
+        (name, _) | name `elem` ["django.urls.path", "django.urls.conf.path"] -> entry id arguments
+                  | name `elem` ["django.urls.re_path", "django.urls.conf.re_path", "django.conf.urls.url"] -> entry simplifyRegex arguments
+        ("django.conf.urls.i18n.i18n_patterns", _) ->
+            concat [listRoutes site registered (below "<language>/") m (v { shape = Collection List [v] }) | Positional v <- arguments]
+        ("rest_framework.urlpatterns.format_suffix_patterns", Positional v : _) -> listRoutes site registered around m v
+        _ -> [asWritten]
+    Attribute router "urls" -> routerRoutes site registered around m router
+    _ -> [asWritten]
+  where
+    asWritten = Route (prefix around) (computed (describe site m e))
+    below route = around { prefix = T.take 1000 (prefix around <> route) }
+    entry simplify arguments = case (argument "route" 0, argument "view" 1) of
+        ([route], [view]) -> included site registered (below (simplify (patternText site m route))) m view
+        _ -> [asWritten]
+      where argument name i = [v | Named n v <- arguments, n == name] ++ take 1 (drop i [v | Positional v <- arguments])
 
 -- | The routes of a view, or of what is included in its place.
-included :: Site -> Enclosing -> Text -> PythonModule -> Expr -> Maybe Text -> [Route]
-included site around prefix m view name = case shape view of
-    Call f (Positional what : _) | calledName site m f == "include" -> includeRoutes what
-    Attribute router "urls" -> routerRoutes site prefix m router
+included :: Site -> Registered -> Around -> PythonModule -> Expr -> [Route]
+included site registered around m view = case shape view of
+    Call f (Positional what : _) | calledName site m f `elem` ["django.urls.include", "django.urls.conf.include", "django.conf.urls.include"] -> includeRoutes what
+    Attribute router "urls" -> routerRoutes site registered around m router
     Collection Tuple (patterns : _) -> includeRoutes patterns
-    _ -> [Route prefix (viewOf site m view) name]
+    _ -> [Route (prefix around) (viewOf site m view)]
   where
     includeRoutes what = case shape what of
-        Str dotted | Just m' <- locate (project site) m dotted >>= located (project site) -> moduleRoutes site around prefix m'
-                   | otherwise -> [Route prefix (computed ("all of " <> dotted)) Nothing]
+        Str dotted -> concatMap (ofTarget (named dotted)) (locate (project site) m dotted)
         Collection Tuple (patterns : _) -> includeRoutes patterns
-        Attribute router "urls" -> routerRoutes site prefix m router
-        Collection List _ -> listRoutes site around prefix m what
-        Call _ _ -> [Route prefix (computed (describeExpression site m what)) Nothing]
-        _ -> case target (project site) m what of
-            Just (ModuleAt p) | Just m' <- located (project site) (ModuleAt p) -> moduleRoutes site around prefix m'
-            Just t@(Object _ _) | Just _ <- located (project site) t -> listRoutes site around prefix m what
-            _ -> [Route prefix (computed ("all of " <> describeExpression site m what)) Nothing]
+        Attribute router "urls" -> routerRoutes site registered around m router
+        Name _ -> concatMap (named' what) (targets (project site) m what)
+        Attribute _ _ -> concatMap (named' what) (targets (project site) m what)
+        _ -> listRoutes site registered around m what
+    named' what t = case t of
+        Object _ _ -> listRoutes site registered around m what
+        _ -> ofTarget (describe site m what) t
+    ofTarget name t = case t of
+        ModuleAt p | Just m' <- moduleAt (project site) p -> moduleRoutes site registered around m'
+        _ -> [Route (prefix around) (computed ("all of " <> name))]
 
 -- | The routes of the Django admin or of a router of Django REST framework.
-routerRoutes :: Site -> Text -> PythonModule -> Expr -> [Route]
-routerRoutes site prefix m router = case target (project site) m router of
-    Just (Outside "django.contrib.admin.site") -> [admin]
-    Just t@(Object p n)
-        | registered@(_ : _) <- registrations t -> registered
-        | Just m' <- located (project site) t, any (isAdmin m') (valuesOf m' n) -> [admin]
-        | otherwise -> [Route prefix (computed ("router " <> dottedName (project site) p <> "." <> n)) Nothing]
-    _ -> [Route prefix (computed ("router " <> describeExpression site m router)) Nothing]
+routerRoutes :: Site -> Registered -> Around -> PythonModule -> Expr -> [Route]
+routerRoutes site registered around m router = concatMap ofTarget (targets (project site) m router)
   where
-    admin = Route prefix (computed "the Django admin") Nothing
-    isAdmin m' v = case shape v of
-        Call c _ -> "AdminSite" `T.isSuffixOf` calledName site m' c
-        _ -> False
-    registrations t =
-        [ Route (prefix <> withSlash (simplifyRegex (patternText site m' route))) (viewOf site m' view) Nothing
-        | m' <- codeModules (project site), Stmt _ (ExprStmt (Expr _ (Call (Expr _ (Attribute r "register")) arguments))) <- topLevel m'
-        , target (project site) m' r == Just t
-        , route <- take 1 ([v | Named "prefix" v <- arguments] ++ [v | Positional v <- arguments])
-        , view <- take 1 ([v | Named "viewset" v <- arguments] ++ drop 1 [v | Positional v <- arguments]) ]
+    ofTarget t = case t of
+        Outside "django.contrib.admin.site" -> [only "the Django admin"]
+        Object _ _ | any (`elem` admins) (origins t) -> [only (if isPlain then "the Django admin" else "the admin site " <> describe site m router)]
+                   | found@(_ : _) <- Map.findWithDefault [] t registered -> concatMap ofRegistration found ++ [own | not isPlain]
+          where isPlain = all (`elem` admins ++ routers) (origins t) && [() | (_, Value _) <- bindingsOf (project site) t] == [()]
+        _ -> [own]
+    only name = Route (prefix around) (computed name)
+    own = only ("whatever " <> describe site m router <> " adds")
+    -- The classes that make the object: one of a library itself, or one of the project and its ancestors.
+    origins t = concat [concatMap ofClass (targets (project site) m' c) | (m', Value (Expr _ (Call c _))) <- bindingsOf (project site) t]
+    ofClass c = case c of
+        Outside n -> [n]
+        _ -> "" : [n | (m', s) <- definitions (project site) c, Library n <- ancestors (project site) m' s]
+    routers = ["rest_framework.routers.DefaultRouter", "rest_framework.routers.SimpleRouter"]
+    admins = ["django.contrib.admin.AdminSite", "django.contrib.admin.sites.AdminSite"]
+    ofRegistration (m', arguments) = case ( [v | Named "prefix" v <- arguments] ++ [v | Positional v <- arguments]
+                                          , [v | Named "viewset" v <- arguments] ++ drop 1 [v | Positional v <- arguments] ) of
+        (route : _, view : _) -> [Route (T.take 1000 (prefix around <> withSlash (simplifyRegex (patternText site m' route)))) (viewOf site m' view)]
+        _ -> [own]
     withSlash t = if T.null t || "/" `T.isSuffixOf` t then t else t <> "/"
 
--- | The text of a URL pattern. Parts that are not constant appear in braces.
+-- | The text of a URL pattern. Parts that are not certain appear in braces.
 patternText :: Site -> PythonModule -> Expr -> Text
-patternText site = go (8 :: Int)
+patternText site start whole = T.take 1000 (T.concat (take 1000 (go (1000 :: Int) [Right (start, whole)])))
   where
-    go depth m e = case shape e of
-        Str t -> t
-        Format pieces -> T.concat [case piece of { Literal t -> t; Field v _ _ -> go (depth - 1) m v } | piece <- pieces]
-        Binary a "+" b -> go depth m a <> go depth m b
-        Call _ [Positional v] | Str t <- shape v -> t       -- a translatable pattern
-        _ | depth > 0, Just t@(Object _ n) <- target (project site) m e, Just m' <- located (project site) t
-          , v@(Expr _ (Str _)) : _ <- valuesOf m' n -> go (depth - 1) m' v
-        _ -> let name = describeExpression site m e
-             in "{" <> fromMaybe name (T.stripPrefix "django.conf.settings." name) <> "}"
+    go _ [] = []
+    go steps (Left t : rest) = t : go steps rest
+    go steps (Right (m, e) : rest)
+        | steps <= 0 = ["..."]
+        | otherwise = case shape e of
+            Str t -> T.take 1000 t : go (steps - 1) rest
+            Format pieces -> go (steps - 1) ([case piece of { Literal t -> Left (T.take 1000 t); Field v _ _ -> Right (m, v) } | piece <- pieces] ++ rest)
+            Binary a "+" b -> go (steps - 1) (Right (m, a) : Right (m, b) : rest)
+            Call f [Positional v] | "gettext_lazy" `T.isSuffixOf` calledName site m f -> go (steps - 1) (Right (m, v) : rest)
+            _ | [t] <- targets (project site) m e, [(m', Value v)] <- bindingsOf (project site) t -> go (steps - 1) (Right (m', v) : rest)
+              | otherwise -> "{" <> name m e <> "}" : go (steps - 1) rest
+    name m e = case targets (project site) m e of
+        [Outside n] | Just setting' <- T.stripPrefix "django.conf.settings." n -> setting'
+        [t] | t /= Unknown -> lastPart (qualifiedName (project site) t)
+        _ -> case shape e of { Name n -> n; Attribute _ n -> n; _ -> "computed" }
 
 -- | Reduce a regular expression to a readable path: "^a/(?P<pk>\d+)/$" is "a/<pk>/".
 simplifyRegex :: Text -> Text
@@ -125,7 +152,7 @@ simplifyRegex t = case T.uncons t of
     Nothing -> ""
     Just ('(', rest) -> case T.stripPrefix "?" rest of
         Nothing -> "<value>" <> simplifyRegex (afterGroup rest)
-        Just named | Just inner <- T.stripPrefix "P<" named, (name, _) <- T.span isNamePart inner ->
+        Just group | Just inner <- T.stripPrefix "P<" group, (name, _) <- T.span isNamePart inner ->
             "<" <> name <> ">" <> simplifyRegex (afterGroup inner)
         Just other -> let (inner, after) = splitGroup (T.drop 1 (T.dropWhile (/= ':') other))
                       in simplifyRegex inner <> simplifyRegex after
@@ -148,11 +175,3 @@ splitGroup = go (1 :: Int) ""
         Just (')', rest) | depth == 1 -> (before, rest)
                          | otherwise -> go (depth - 1) (before <> ")") rest
         Just (c, rest) -> go depth (T.snoc before c) rest
-
--- | A view that is known by a description only.
-computed :: Text -> View
-computed name = View { viewName = "(" <> name <> ")", viewCode = Nothing, viewWrappers = [], viewActions = [] }
-
--- | The last part of the name of what is called, as defined, whatever it is called here.
-calledName :: Site -> PythonModule -> Expr -> Text
-calledName site m f = T.takeWhileEnd (/= '.') (fromMaybe "" (qualifiedName (project site) <$> target (project site) m f))

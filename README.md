@@ -77,25 +77,36 @@ that `grep '^route'` picks a part. `examples/bookshop.txt` is the description of
 - `size`, `django`, `database`, `needs`: the basics, and the packages it declares.
 - `central`: the models that most of the rest depends on.
 - `feature`, `server`: what it can do, judging by the libraries it imports, and the
-  hosts that addresses in its code name.
+  hosts that addresses in its code lead to.
 - `app`, `model`, `relation`: the structure, and which app imports which.
 - `route`: for each URL the HTTP methods, the view and, in brackets, what restricts
-  access: decorators, base classes, permissions, or `request.user` if the code looks
-  at it.
+  access. `*` stands for any other method.
 - `command`, `task`, `signal`, `middleware`: what runs without a URL of its own.
 - `remark`: what to know before you take it over, such as an unsupported version of
   Django, a secret key in the source code, or views that accept changes without a
-  visible login check.
+  login check.
+- `uncertain`: code that may make the description wrong, such as changes to Django at
+  run time, and imports for which there is no source.
+- `skipped`: files that were left out.
 
-All of this comes from reading the source, without running it, so there are limits:
+The author of the project may want it to look harmless, so nothing is taken at its
+word:
 
-- What is computed when the application starts is unknown. Such routes appear in
-  parentheses, and what a project's own helper functions register is missing.
-- Fields and routes of libraries are not included: `(the Django admin)` is one line.
-- A missing login check is a question, not a verdict: the view may check a token or a
-  signature, or be meant for everybody.
-- It trusts the code to be straightforward and looks for no tricks. Scan a project
-  from somebody you do not know first.
+- Text in quotes comes from the project. It is a claim, not a finding.
+- A name keeps every meaning that any statement may give it. If there are several, or
+  one that cannot be followed, nothing is concluded from it.
+- `[login_required]` and the like mean that a check of Django or of Django REST
+  framework itself is certain to run before any code of the project. Whatever else looks
+  like a check is `[unproven: ...]`, because anybody can call a function
+  `login_required`. That is a reason to read it, not a verdict: many honest projects
+  have checks of their own.
+- Who counts as logged in is another question. Look at the remarks about code that
+  signs users in, and at the middleware.
+
+Nothing of this is a proof. Python code can change anything while it runs, and not every
+way to do so is recognized: read the lines `uncertain` first, and scan a project from
+somebody you do not know. What is computed at run time is shown in parentheses, if at all. Fields and routes of libraries are not
+included: `(the Django admin)` is one line.
 
 ## Before you scan
 
@@ -140,9 +151,14 @@ they err towards reporting too much. `Languages.hs` passes code within code on t
 rules of its language.
 
 `Describe.hs` connects the files instead of looking at each alone.
-`Language/Python/Project.hs` follows names through imports to where they are defined.
-On top of it, `src/Django` finds the settings and apps (`Site.hs`), the models, routes
-and views, and puts the description together (`Description.hs`).
+`Language/Python/Project.hs` finds out everything that a name may refer to. On top of it,
+`src/Django` finds the settings and apps (`Site.hs`), the models, routes and views,
+decides which access checks are certain (`Access.hs`), and puts the description together
+(`Description.hs`). `Shown.hs` makes sure that no text of the project gets into the output
+unescaped.
+
+Hostile files can be expensive, but not without limit: code-scanner gives up when it needs
+more than 4 GB of memory, and on a description after five minutes.
 
 ## Tests
 

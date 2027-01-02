@@ -17,7 +17,9 @@ library
     build-depends:    array, bytestring, containers, deepseq, directory, filepath, transformers, unix
     exposed-modules:
         Describe
+        Django.Access
         Django.Description
+        Django.Facts
         Django.Features
         Django.Models
         Django.Remarks

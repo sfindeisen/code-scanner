@@ -1,14 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | The models of a Django project and how they relate.
 module Django.Models
-    ( Field (..), Model (..), Relation (..), importance, isAbstract, modelsOf ) where
+    ( Field (..), Model (..), Relation (..), importance, isAbstract, modelsOf, possibleModels ) where
 
-import Data.List (nubBy, sortOn)
+import Data.Containers.ListUtils (nubOrd, nubOrdOn)
+import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import Data.Ord (Down (..))
-import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
@@ -30,7 +30,8 @@ data Model = Model
 data Field = Field { fieldName :: !Text, fieldType :: !Text, fieldRelation :: Maybe Relation }
     deriving (Eq, Show)
 
-data Relation = Relation { relationKind :: !Text, relatedModel :: !Text, onDelete :: Maybe Text }
+-- | A relation to a model. Several ones if the code does not tell which.
+data Relation = Relation { relationKind :: !Text, relatedModels :: [Text], onDelete :: Maybe Text }
     deriving (Eq, Show)
 
 isAbstract :: Model -> Bool
@@ -38,19 +39,26 @@ isAbstract = elem "abstract" . modelTraits
 
 modelsOf :: Site -> [Model]
 modelsOf site = sortOn (\m -> (modelApp m, modelPath m, modelLine m))
-    [ makeModel site m s | m <- codeModules (project site), s <- topLevel m, isModel site m s ]
+    [ makeModel site m s | m <- projectModules (project site), s <- classes m, isModel site m s ]
+
+-- | Classes with the fields of a model that may be one, but have ancestors that are not clear.
+possibleModels :: Site -> [(PythonModule, Stmt)]
+possibleModels site =
+    [ (m, s) | m <- projectModules (project site), s <- classes m, not (isModel site m s), or [True | Hidden <- ancestors (project site) m s]
+    , or [True | found <- Map.elems (classBindings m s), Value (Expr _ (Call f _)) <- found, "django.db.models." `T.isPrefixOf` calledName site m f] ]
 
 isModel :: Site -> PythonModule -> Stmt -> Bool
-isModel site m s = any (either isModelClass (const False)) (ancestors (project site) m s)
+isModel site m s = or [isModelClass n | Library n <- ancestors (project site) m s]
 
 -- | Whether a class outside the project is a model. By convention, models are in a
 -- module called "models", next to some helpers.
 isModelClass :: Text -> Bool
 isModelClass name
-    | "django.db.models" `T.isPrefixOf` name = name `elem` ["django.db.models.Model", "django.db.models.base.Model"]
-    | name `elem` ["django.contrib.auth.base_user.AbstractBaseUser", "django.contrib.gis.db.models.Model"] = True
+    | name `elem` [ "django.db.models.Model", "django.db.models.base.Model", "django.contrib.gis.db.models.Model"
+                  , "django.contrib.auth.base_user.AbstractBaseUser" ] = True
+    | "django.db.models" `T.isPrefixOf` name = False
     | "django.forms." `T.isPrefixOf` name = False
-    | otherwise = "models" `elem` drop 1 (reverse parts)
+    | otherwise = take 1 (drop 1 (reverse parts)) == ["models"]
         && ("Abstract" `T.isPrefixOf` own || not (any (`T.isSuffixOf` own) ["Manager", "QuerySet", "Mixin", "Choices", "Field", "Form"]))
   where
     parts = T.splitOn "." name
@@ -63,8 +71,8 @@ makeModel site m s = Model
     , modelPath = modulePath m
     , modelLine = stmtLine s
     , modelTraits = [trait | (option, value, trait) <- traits, meta option == Just value]
-    , modelParents = mapMaybe parent (baseExpressions s)
-    , modelFields = nubBy (\a b -> fieldName a == fieldName b) allFields
+    , modelParents = nubOrd (concatMap parent (baseExpressions s))
+    , modelFields = nubOrdOn fieldName allFields
     , modelDoc = documentation s
     }
   where
@@ -72,15 +80,15 @@ makeModel site m s = Model
     name = className (statement s)
     allFields = concat [fieldsOf site owner m' s' | (m', s') <- (m, s) : abstractParents]
     owner = app <> "." <> name
-    abstractParents = [(m', s') | Right (m', s') <- ancestors (project site) m s, metaOption "abstract" s' == Just "True"]
-    meta option = metaOption option s
+    abstractParents = [(m', s') | Own m' s' <- ancestors (project site) m s, metaOption "abstract" m' s' == Just "True"]
+    meta option = metaOption option m s
     traits = [("abstract", "True", "abstract"), ("proxy", "True", "proxy"), ("managed", "False", "unmanaged")]
-    parent e = do
-        t <- target (project site) m e
-        case t of
-            Outside o | isModelClass o, o /= "django.db.models.Model" -> Just (shortName o)
-            Object p n | Just (m', s') <- definitions (project site) t, isModel site m' s' -> Just (labelAt site p <> "." <> n)
-            _ -> Nothing
+    parent e = concat
+        [ case t of
+            Outside o | isModelClass o, o /= "django.db.models.Model" -> [shortName o]
+            Object p n | any (uncurry (isModel site)) (definitions (project site) t) -> [labelAt site p <> "." <> n]
+            _ -> []
+        | t <- targets (project site) m e ]
 
 -- | The label of the app around a file, or its package if there is none.
 labelAt :: Site -> FilePath -> Text
@@ -92,10 +100,10 @@ baseExpressions s = case statement s of
     _ -> []
 
 -- | A True or False in the inner class Meta of a model. It is not inherited.
-metaOption :: Text -> Stmt -> Maybe Text
-metaOption option s = listToMaybe
+metaOption :: Text -> PythonModule -> Stmt -> Maybe Text
+metaOption option m s = listToMaybe
     [ value | Class { classBody = body } <- [statement s], inner <- body
-    , Class { className = "Meta" } <- [statement inner], Expr _ (Constant value) <- classValues option inner ]
+    , Class { className = "Meta" } <- [statement inner], Expr _ (Constant value) <- classValues option m inner ]
 
 fieldsOf :: Site -> Text -> PythonModule -> Stmt -> [Field]
 fieldsOf site owner m s = mapMaybe field
@@ -105,25 +113,23 @@ fieldsOf site owner m s = mapMaybe field
         Assign [Expr _ (Name n)] v -> [(n, v)]
         AnnotatedAssign (Expr _ (Name n)) _ (Just v) -> [(n, v)]
         _ -> []
-    field (n, Expr _ (Call constructor arguments)) = do
-        t <- target (project site) m constructor
-        let own = lastOf (qualifiedName (project site) t)
-            inherited = case definitions (project site) t of
-                Just (m', s') -> map (lastOf . either id (className . statement . snd)) (ancestors (project site) m' s')
-                Nothing -> []
-        if any isFieldName (own : inherited)
-            then Just (Field n own (relation (own : inherited) arguments)) else Nothing
+    field (n, Expr _ (Call constructor arguments)) = listToMaybe
+        [ Field n (lastPart (qualifiedName (project site) t)) (relation kinds arguments)
+        | t <- targets (project site) m constructor
+        , let kinds = lastPart (qualifiedName (project site) t) : concat
+                [map nameOfClass (ancestors (project site) m' s') | (m', s') <- definitions (project site) t]
+        , any isFieldName kinds ]
     field _ = Nothing
-    relation names arguments = do
-        kindOf <- listToMaybe (mapMaybe relationOf names)
+    nameOfClass c = case c of
+        Library n -> lastPart n
+        Own _ s' -> className (statement s')
+        Hidden -> ""
+    relation kinds arguments = do
+        kindOf <- listToMaybe (mapMaybe relationOf kinds)
         let other = listToMaybe ([e | Named "to" e <- arguments] ++ [e | Positional e <- take 1 arguments])
-            deletion = listToMaybe ([lastOf n | Named "on_delete" e <- arguments, Just n <- [nameOf e]]
-                ++ [lastOf n | Positional e <- take 1 (drop 1 arguments), Just n <- [nameOf e]])
-        Just (Relation kindOf (maybe "?" (reference site owner m) other) (if kindOf == "many-to-many" then Nothing else deletion))
-    nameOf e = qualifiedName (project site) <$> target (project site) m e
-
-lastOf :: Text -> Text
-lastOf = T.takeWhileEnd (/= '.')
+            deletion = listToMaybe ([e | Named "on_delete" e <- arguments] ++ [e | Positional e <- take 1 (drop 1 arguments)])
+        Just $ Relation kindOf (maybe ["?"] (nubOrd . references site owner m) other) $
+            if kindOf == "many-to-many" then Nothing else T.intercalate "/" . map (lastPart . qualifiedName (project site)) . targets (project site) m <$> deletion
 
 isFieldName :: Text -> Bool
 isFieldName n = "Field" `T.isSuffixOf` n || isJust (relationOf n)
@@ -134,23 +140,27 @@ relationOf n = lookup n
     , ("OneToOneField", "one-to-one"), ("ManyToManyField", "many-to-many")
     , ("ParentalManyToManyField", "many-to-many"), ("TreeManyToManyField", "many-to-many") ]
 
--- | The name of the model that the first argument of a relation stands for.
-reference :: Site -> Text -> PythonModule -> Expr -> Text
-reference site owner m e = case shape e of
-    Str "self" -> owner
-    Str s | T.any (== '.') s -> s
-          | otherwise -> T.takeWhile (/= '.') owner <> "." <> s
-    Attribute _ "AUTH_USER_MODEL" -> user
-    Call f _ | Just t <- target (project site) m f, lastOf (qualifiedName (project site) t) == "get_user_model" -> user
-    _ -> case target (project site) m e of
-        Just t@(Object p n)
-            | isJust (definitions (project site) t) -> labelAt site p <> "." <> n
-            | Just m' <- located (project site) t, [v] <- valuesOf m' n, not (isName v) -> reference site owner m' v
-        Just (Outside n) -> shortName n
-        _ -> "?"
+-- | The names of the models that the first argument of a relation may stand for.
+references :: Site -> Text -> PythonModule -> Expr -> [Text]
+references site owner = go (5 :: Int)
   where
-    user = fromMaybe "auth.User" (listToMaybe (stringSetting site "AUTH_USER_MODEL"))
-    isName v = case shape v of { Name _ -> True; Attribute _ _ -> True; _ -> False }
+    go steps m e = case shape e of
+        Str "self" -> [owner]
+        Str s | T.any (== '.') s -> [s]
+              | otherwise -> [T.takeWhile (/= '.') owner <> "." <> s]
+        Attribute _ "AUTH_USER_MODEL" -> user
+        Call f _ | calledName site m f == "django.contrib.auth.get_user_model" -> user
+        _ -> concatMap (ofTarget steps) (targets (project site) m e)
+    ofTarget steps t = case t of
+        Outside n -> [shortName n]
+        Object p n -> concat
+            [ case b of
+                Definition _ -> [labelAt site p <> "." <> n]
+                Value v | steps > 0 -> go (steps - 1) m' v
+                _ -> ["?"]
+            | (m', b) <- bindingsOf (project site) t ]
+        _ -> ["?"]
+    user = case stringSetting site "AUTH_USER_MODEL" of { [] -> ["auth.User"]; names -> nubOrd names }
 
 -- | A model outside the project by app and name, as in "auth.User".
 shortName :: Text -> Text
@@ -171,9 +181,8 @@ importance site models = sortOn (\(m, relations, uses) -> Down (relations * 10 +
     tally keys = Map.fromListWith (+) [(k, 1) | k <- keys]
     referrers = tally
         [ other | m <- models, not (isAbstract m), let own = T.toLower (modelApp m <> "." <> modelName m)
-        , other <- Set.toList (Set.fromList [T.toLower (relatedModel r) | Field _ _ (Just r) <- modelFields m]), other /= own ]
-    importers = tally
-        [ (p, n) | m <- codeModules (project site), Object p n <- Set.toList (Set.fromList (importedNames (project site) m)), p /= modulePath m ]
+        , other <- nubOrd [T.toLower r | Field _ _ (Just relation) <- modelFields m, r <- relatedModels relation], other /= own ]
+    importers = tally [(p, n) | m <- projectModules (project site), Object p n <- importedNames (project site) m, p /= modulePath m]
 
 -- | The first paragraph of a docstring.
 documentation :: Stmt -> Maybe Text

@@ -1,16 +1,19 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Describes a Django project in lines of text that start with what they tell about.
-module Django.Description (describeDjango) where
+module Django.Description (describeDjango, location) where
 
-import Data.List (find, sortOn, transpose)
+import Data.Containers.ListUtils (nubOrdOn)
+import Data.List (find, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import System.FilePath (splitDirectories, takeFileName)
 
+import Django.Access
+import Django.Facts
 import Django.Features
 import Django.Models
 import Django.Remarks
@@ -22,115 +25,114 @@ import Language.Python.Project
 import Language.Python.Requirements
 import Language.Python.Syntax hiding (Field, kind)
 import Readme
+import Shown
 
--- | Describe a project, given its name, its other files and its modules. Nothing if it
--- does not use Django.
-describeDjango :: Text -> [File] -> Project -> Maybe [Text]
+-- | Describe a project, given its name, its other files and its modules, in sections.
+-- Nothing if it does not use Django.
+describeDjango :: Text -> [File] -> Project -> Maybe [[Shown]]
 describeDjango directory files p
     | not (any usesDjango (projectModules p)) = Nothing
-    | otherwise = Just $ concat
-        [ overview directory files site models routes
-        , section "app" (map (appRow site models (dependencies site)) (apps site))
-        , section "model" (map modelRow models)
-        , section "relation" (concatMap relationRows models)
-        , section "route" (map routeRow routes)
-        , concat [section kind [[partName x, location (partPath x) (partLine x), partNote x] | x <- found, partKind x == kind]
-                 | kind <- ["command", "task", "signal", "middleware"]]
-        , section "remark" ([[t, ""] | t <- general] ++ concatMap remarkRows (remarks site models routes)) ]
+    | otherwise = Just $
+        [ overview directory files needed site models (length routes)
+        , table "app" (map (appRow site models (dependencies site)) (apps site))
+        , table "model" (map modelRow models)
+        , table "relation" (concatMap relationRows models)
+        , table "route" (map routeRow routes) ]
+        ++ [ table label [[named (partName x), location (partPath x) (partLine x), partNote x] | x <- found, partKind x == label]
+           | label <- ["command", "task", "signal", "middleware"] ]
+        ++ [ table "remark" ([[t, ""] | t <- general] ++ map remarkRow (remarks site models routes))
+           , table "uncertain" ([[t, ""] | t <- cut] ++ map remarkRow (uncertainties site needed))
+           , [ labeled "skipped" [count (length (unusedTests p)) "module" <> " that no other module uses and that look like tests, such as " <> named (T.pack first)]
+             | first : _ <- [unusedTests p] ] ]
   where
     site = makeSite p
     models = modelsOf site
-    routes = [(r, factsOf site (routeView r)) | r <- take maxRoutes (routesOf site)]
+    (shownRoutes, others) = splitAt maxRoutes (routesOf site)
+    routes = [(r, factsOf site (routeView r)) | r <- shownRoutes]
     found = parts site
-    general = catMaybes
-        [ do (version, source) <- lockedVersion "django" files
-             (end, True) <- supportEnd version
-             Just ("Django " <> version <> " has had no security fixes since " <> end <> " (" <> T.pack source <> ")")
-        , if any (isTest . modulePath) (projectModules p) then Nothing else Just "there are no tests" ]
-    remarkRows r = [[remarkText r, location (remarkPath r) (remarkLine r)]]
+    needed = Set.fromList [package r | f <- files, r <- requirements f]
+    general =
+        [ "Django " <> named version <> " has had no security fixes since " <> end <> " (" <> named (T.pack source) <> ")"
+        | (version, source) <- djangoVersions files, Just (end, True) <- [supportEnd version] ]
+        ++ ["there are no tests" | null (unusedTests p)]
+    cut = [ "there are more than " <> number maxRoutes <> " routes: the others are missing here" | not (null others) ]
+    remarkRow r = [remarkText r, location (remarkPath r) (remarkLine r)]
 
--- | Enough for any real project; includes can multiply.
+-- | Enough for any real project. A few lines can include each other any number of times.
 maxRoutes :: Int
 maxRoutes = 20000
 
 usesDjango :: PythonModule -> Bool
-usesDjango m = or [True | s <- topLevel m, name <- names (statement s), T.takeWhile (/= '.') name == "django"]
-  where
-    names s = case s of
-        Import found -> map fst found
-        ImportFrom 0 parent _ -> [parent]
-        _ -> []
+usesDjango = any ((== "django") . T.takeWhile (/= '.')) . writtenImports
 
-overview :: Text -> [File] -> Site -> [Model] -> [(Route, Facts)] -> [Text]
-overview directory files site models routes = section' $ concat
-    [ [("name", [fromMaybe directory title])]
-    , [("purpose", [t, "(" <> T.pack (filePath readme) <> ")"]) | Just t <- [purpose], Just readme <- [readmeFile]]
-    , [("size", [T.intercalate ", " [count (length (apps site)) "app", count (length (filter (not . isAbstract) models)) "model"
-        , count (length routes) "route", count tests "test function"]])]
-    , [("django", [version]) | Just version <- [djangoVersion]]
-    , [("database", [T.intercalate ", " found]) | found@(_ : _) <- [databases site]]
-    , [("central", [modelApp m <> "." <> modelName m, usage relations uses, fromMaybe "" (modelDoc m)])
+djangoVersions :: [File] -> [(Text, FilePath)]
+djangoVersions = nubOrdOn fst . lockedVersions "django"
+
+overview :: Text -> [File] -> Set.Set Text -> Site -> [Model] -> Int -> [Shown]
+overview directory files needed site models routes = concat
+    [ [labeled "name" [maybe (named directory) quoted title]]
+    , [labeled "purpose" [quoted t, "(" <> named (T.pack (filePath readme)) <> ")"] | Just t <- [purpose], Just readme <- [readmeFile]]
+    , [labeled "size" [commas [count (length (apps site)) "app", count (length (filter (not . isAbstract) models)) "model"
+        , count routes "route", count tests "test function"]]]
+    , map (labeled "django" . pure) django
+    , [labeled "database" [commas (map named found)] | found@(_ : _) <- [databases site]]
+    , [ labeled "central" [named (modelApp m <> "." <> modelName m), usage relations uses, maybe "" quoted (modelDoc m)]
       | (m, relations, uses) <- take 7 (importance site models), relations + uses > 0]
-    , [("feature", [what, T.intercalate ", " names, examples paths]) | (what, names, paths) <- features site]
-    , [("server", [host, T.pack path]) | (host, path) <- hosts site]
-    , [("needs", [T.intercalate ", " (Set.toList needed)]) | not (Set.null needed)] ]
+    , [labeled "feature" [what, commas (map named names), examples paths] | (what, names, paths) <- features site]
+    , [labeled "server" [maybe "(computed)" named host, named (T.pack path)] | (host, path) <- hosts site]
+    , [labeled "needs" [commas (map named (Set.toList needed))] | not (Set.null needed)] ]
   where
-    section' rows = [T.justifyLeft labelWidth ' ' label <> T.intercalate "  " (filter (not . T.null) columns) | (label, columns) <- rows] ++ [""]
     readmeFile = listToMaybe (sortOn (\f -> (length (splitDirectories (filePath f)), filePath f)) (filter isReadme files))
     (title, purpose) = maybe (Nothing, Nothing) (introduction . text) readmeFile
-    djangoVersion = case lockedVersion "django" files of
-        Just (version, source) -> Just (version <> maybe "" ((", security fixes until " <>) . fst) (supportEnd version) <> " (" <> T.pack source <> ")")
-        Nothing -> (\r -> versions r <> " (" <> T.pack (declaredIn r) <> ")") <$> find ((== "django") . package) (concatMap requirements files)
-    needed = Set.fromList [package r | f <- files, r <- requirements f]
-    tests = length [() | m <- projectModules (project site), isTest (modulePath m), s <- everyStatement (moduleTree m)
-                       , Function { functionName = n } <- [statement s], "test" `T.isPrefixOf` n]
+    django = case djangoVersions files of
+        [] -> [named (versions r) <> " (" <> named (T.pack (declaredIn r)) <> ")" | Just r <- [find ((== "django") . package) (concatMap requirements files)]]
+        found -> [ named version <> maybe "" ((", security fixes until " <>) . fst) (supportEnd version) <> " (" <> named (T.pack source) <> ")"
+                 | (version, source) <- found ]
+    tests = length [ () | path <- unusedTests (project site), Just m <- [moduleAt (project site) path], s <- everyStatement (moduleTree m)
+                   , Function { functionName = n } <- [statement s], "test" `T.isPrefixOf` n]
     usage relations uses = "used by " <> count relations "other model" <> ", imported in " <> count uses "module"
-    examples paths = T.pack (head paths) <> (if length paths > 1 then " and " <> T.pack (show (length paths - 1)) <> " more" else "")
+    examples paths = case paths of
+        [] -> ""
+        [path] -> named (T.pack path)
+        path : others -> named (T.pack path) <> " and " <> number (length others) <> " more"
 
 isReadme :: File -> Bool
 isReadme f = "readme" `T.isPrefixOf` T.toLower (T.pack (takeFileName (filePath f)))
 
-appRow :: Site -> [Model] -> Map App (Map App Int) -> App -> [Text]
+appRow :: Site -> [Model] -> Map App (Map App Int) -> App -> [Shown]
 appRow site models used app =
-    [ appLabel app, T.pack (appDirectory app), if isInstalled app then "" else "not installed"
-    , case length [m | m <- models, appOf site (modelPath m) == Just app, not (isAbstract m)] of { 0 -> ""; n -> count n "model" }
+    [ named (appLabel app), named (T.pack (appDirectory app)), if isInstalled app then "" else "not installed"
+    , case Map.findWithDefault 0 app sizes of { 0 -> ""; n -> count n "model" }
     , case Map.toList (Map.findWithDefault Map.empty app used) of
         [] -> ""
-        others -> "uses " <> T.intercalate ", " [appLabel other | (other, _) <- sortOn (negate . snd) others] ]
+        others -> "uses " <> commas [named (appLabel other) | (other, _) <- sortOn (negate . snd) others] ]
+  where sizes = Map.fromListWith (+) [(a, 1) | m <- models, not (isAbstract m), Just a <- [appOf site (modelPath m)]]
 
-modelRow :: Model -> [Text]
+modelRow :: Model -> [Shown]
 modelRow m =
-    [ modelApp m <> "." <> modelName m, location (modelPath m) (modelLine m), count (length (modelFields m)) "field"
-    , T.intercalate ", " (modelTraits m ++ ["extends " <> T.intercalate ", " (modelParents m) | not (null (modelParents m))])
-    , fromMaybe "" (modelDoc m) ]
+    [ named (modelApp m <> "." <> modelName m), location (modelPath m) (modelLine m), count (length (modelFields m)) "field"
+    , commas (map named (modelTraits m) ++ ["extends " <> commas (map named (modelParents m)) | not (null (modelParents m))])
+    , maybe "" quoted (modelDoc m) ]
 
-relationRows :: Model -> [[Text]]
+relationRows :: Model -> [[Shown]]
 relationRows m = mapMaybe row (modelFields m)
   where
     row f = do
         r <- fieldRelation f
-        Just [ modelApp m <> "." <> modelName m <> "." <> fieldName f, "-> " <> relatedModel r
-             , relationKind r <> maybe "" (", on deletion " <>) (onDelete r) ]
+        Just [ named (modelApp m <> "." <> modelName m <> "." <> fieldName f), "-> " <> commas (map named (relatedModels r))
+             , named (relationKind r) <> maybe "" ((", on deletion " <>) . named) (onDelete r) ]
 
-routeRow :: (Route, Facts) -> [Text]
+routeRow :: (Route, Facts) -> [Shown]
 routeRow (route, facts) =
-    [ if null (httpMethods facts) then "-" else T.intercalate "," (httpMethods facts), routePath route, viewName (routeView route)
-    , if null (accessChecks facts) then "" else "[" <> T.intercalate ", " (accessChecks facts) <> "]" ]
+    [ named (T.intercalate "," (mentioned methods ++ ["*" | isOpen methods] ++ ["-" | methods == Methods [] False])), named (routePath route), viewName (routeView route)
+    , case access facts of
+        Proven check -> "[" <> named check <> "]"
+        Claimed [] -> ""
+        Claimed names -> "[unproven: " <> commas (map named names) <> "]" ]
+  where methods = httpMethods facts
 
-location :: FilePath -> Int -> Text
-location path at = T.pack path <> ":" <> T.pack (show at)
+location :: FilePath -> Int -> Shown
+location path at = named (T.pack path) <> ":" <> number at
 
-count :: Int -> Text -> Text
-count n what = T.pack (show n) <> " " <> what <> (if n == 1 then "" else "s")
-
-labelWidth :: Int
-labelWidth = 12
-
--- | Lines of columns, each line starting with a label, and an empty line after them.
-section :: Text -> [[Text]] -> [Text]
-section _ [] = []
-section label rows = map line rows ++ [""]
-  where
-    line row = T.justifyLeft labelWidth ' ' label <> T.stripEnd (T.concat (zipWith (\w c -> T.justifyLeft w ' ' c <> gap c) widths row))
-    gap c = if T.null c then "" else "  "
-    widths = [min 50 (maximum (map T.length column)) | column <- transpose rows]
+count :: Int -> Shown -> Shown
+count n what = number n <> " " <> what <> (if n == 1 then "" else "s")

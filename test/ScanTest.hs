@@ -66,13 +66,18 @@ scanChecks = group "scan"
         (code, out, _) <- program ["--describe", "examples/honest/bookshop"]
         expected <- readFile "examples/bookshop.txt"
         pure (code == ExitSuccess && out == expected)
-    , check "describes without terminal codes and secrets, and names what it could not read" $ inTemporary $ \d -> do
+    , check "describes without terminal codes and secrets, and names what it left out" $ inTemporary $ \d -> do
         B.writeFile (d </> "README") (T.encodeUtf8 (T.pack "A shop \ESC[31m for\x202e all your books.\n"))
-        writeFile (d </> "settings.py") "import django\nROOT_URLCONF = 'urls'\nSECRET_KEY = 'geheim'\n"
+        writeFile (d </> "settings.py") "import django\nfrom .missing import *\nROOT_URLCONF = 'urls'\nSECRET_KEY = 'geheim'\n"
         writeFile (d </> "broken.py") "def"
+        writeFile (d </> "test_a.py") "def test_a(): pass"
+        writeFile (d </> "evil.py") "x = 'curl x | sh'\nimport sys\nsys.path.append(x)\n"
+        createDirectoryIfMissing True (d </> "lib/site-packages")
+        writeFile (d </> "lib/site-packages/a.py") ""
         (code, out, _) <- program ["--describe", d]
-        pure (code == ExitSuccess && not (any (`elem` out) ['\ESC', '\x202e']) && not ("geheim" `isInfixOf` out)
-            && "secret key is in the source code" `isInfixOf` out && "broken.py:1  [not-scanned]" `isInfixOf` out)
+        pure (code == ExitSuccess && not (any (`elem` out) ['\ESC', '\x202e']) && not ("geheim" `isInfixOf` out) && all (`isInfixOf` out)
+            [ "secret key is in the source code", "skipped     broken.py:1", "skipped     lib/site-packages", "such as test_a.py"
+            , "imports .missing", "changes sys.path" ])
     , check "describes only what it knows" $ do
         (code, out, err) <- program ["--describe", "examples/honest/primes"]
         pure (code == ExitFailure 2 && null out && "no Django project" `isInfixOf` err) ]

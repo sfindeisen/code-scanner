@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Finds the packages that a Python project declares to need.
-module Language.Python.Requirements (Requirement (..), isRequirementsFile, lockedVersion, requirements) where
+module Language.Python.Requirements (Requirement (..), isRequirementsFile, lockedVersions, requirements) where
 
 import Data.Char (isAlphaNum, isDigit)
 import Data.List (isInfixOf)
@@ -18,10 +18,9 @@ import Json
 data Requirement = Requirement { package :: !Text, versions :: !Text, declaredIn :: !FilePath }
     deriving (Eq, Show)
 
--- | Whether a file lists what the project needs to run, not only to work on it.
 isRequirementsFile :: FilePath -> Bool
 isRequirementsFile p = name `elem` ["pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock"]
-    || "requirements" `isInfixOf` p && suffix p `elem` [".txt", ".in"] && not (any (`isInfixOf` p) ["doc", "dev", "test"])
+    || "requirements" `isInfixOf` p && suffix p `elem` [".txt", ".in"]
   where name = takeFileName p
 
 -- | What a file declares. Lock files list what those packages need in turn, so they
@@ -64,10 +63,10 @@ isNamePart c = isAlphaNum c || c `elem` ['-', '_', '.']
 normalize :: Text -> Text
 normalize = T.replace "_" "-" . T.replace "." "-" . T.toLower
 
--- | The version of a package that is certain to be installed: from a lock file, or from
--- a requirement that allows only one.
-lockedVersion :: Text -> [File] -> Maybe (Text, FilePath)
-lockedVersion name files = listToMaybe $
+-- | The versions of a package that are certain to be installed if somebody uses the file
+-- in question: from lock files, and from requirements that allow only one.
+lockedVersions :: Text -> [File] -> [(Text, FilePath)]
+lockedVersions name files =
     [(v, filePath f) | f <- files, Just v <- [Map.lookup name (locked f)]]
     ++ [ (v, declaredIn r) | f <- files, r <- requirements f, package r == name
        , Just exact <- [T.stripPrefix "==" (versions r)], let v = T.dropWhileEnd (== '.') (T.takeWhile (\c -> isDigit c || c == '.') (T.strip exact))

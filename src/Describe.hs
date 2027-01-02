@@ -1,13 +1,17 @@
+{-# LANGUAGE OverloadedStrings #-}
 -- | Reads a project and describes what it is, without running any of it.
 module Describe (describe) where
 
 import Control.Exception (evaluate)
 import Control.Monad (join)
-import Data.Either (partitionEithers)
+import Control.DeepSeq (force)
 import Data.Char (toLower)
+import Data.Either (partitionEithers)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import System.FilePath (splitDirectories, takeDirectory, takeFileName)
+import System.FilePath (joinPath, splitDirectories, takeDirectory, takeFileName)
+import System.Timeout (timeout)
 
 import Django.Description
 import File
@@ -18,31 +22,42 @@ import Language.Python.Source
 import Language.Python.Syntax (Module)
 import Parallel
 import Report
+import Shown
 import Walk
 
--- | Describe the project in a directory, and list what could not be read. Nothing if it
--- is of no kind that we know. Throws an IOException if the directory itself cannot be read.
-describe :: FilePath -> IO (Maybe [String], [Finding])
+-- | Describe the project in a directory, or tell why not. Throws an IOException if the
+-- directory itself cannot be read.
+--
+-- Whoever wrote the project may want it to look harmless, so the description comes with
+-- everything that was left out.
+describe :: FilePath -> IO (Either String [String])
 describe directory = do
     (root, unread, names) <- walk directory
-    let own = filter (not . isForeign) names
-        isForeign name = any (\d -> d `elem` ["node_modules", "site-packages"] || take 1 d == ".") (splitDirectories name)
-            || any (`isAround` name) environments
-        environments = [takeDirectory name | name <- names, takeFileName name == "pyvenv.cfg"]
-        d `isAround` name = take (length (splitDirectories d)) (splitDirectories name) == splitDirectories d
-    results <- inParallel (readPart root) (filter isRelevant own)
-    let (problems, found) = partitionEithers results
-        (files, trees) = partitionEithers found
-        name = T.pack (takeFileName root)
-    pure (map T.unpack <$> describeDjango name files (makeProject trees), unread ++ problems)
-  where
-    isRelevant name = suffix name == ".py" || isRequirementsFile name || "readme" `isInfixOf` map toLower (takeFileName name)
+    let isPython name = suffix name == ".py"
+        -- Libraries that the project brings along, if it does.
+        bundled name = [joinPath (before ++ ["site-packages"]) | let (before, rest) = break (== "site-packages") (splitDirectories (takeDirectory name)), not (null rest)]
+        isRelevant name = isPython name || isRequirementsFile name || "readme" `isInfixOf` map toLower (takeFileName name)
+        leftOut = Map.fromListWith (+) [(d, 1 :: Int) | name <- names, isPython name, d <- bundled name]
+    description <- timeout maxTime $ do
+        results <- inParallel (readPart root) (filter (null . bundled) (filter isRelevant names))
+        let (problems, found) = partitionEithers results
+            (files, trees) = partitionEithers found
+            skipped = [labeled "skipped" [named (T.pack (path f)) <> maybe "" ((":" <>) . number) (line f), quoted (T.pack (message f))] | f <- unread ++ problems]
+                ++ [labeled "skipped" [named (T.pack d), number n <> " Python files of libraries, which may differ from the originals"] | (d, n) <- Map.toList leftOut]
+        evaluate . force . fmap (map (map toString) . (++ [skipped])) $ describeDjango (T.pack (takeFileName root)) files (makeProject trees)
+    pure $ case description of
+        Nothing -> Left "gave up after five minutes, though an honest project takes seconds"
+        Just Nothing -> Left "no Django project found"
+        Just (Just sections) -> Right (concatMap (++ [""]) (filter (not . null) sections))
+
+maxTime :: Int
+maxTime = 5 * 60 * 1000000
 
 -- | Read a file, and parse it if it is Python.
 readPart :: FilePath -> FilePath -> IO (Either Finding (Either File (FilePath, Module)))
 readPart root name = fmap join $ orNotScanned name $ do
     file <- readFileOf root name
-    evaluate $ case pythonSource file of
+    evaluate $ if isTruncated file then Left (problem "too large") else case pythonSource file of
         NotPython -> Right (Left file)
         Source source -> either (Left . notParsed) (\tree -> Right (Right (name, tree))) (parseModule source)
         UnusualEncoding _ -> Left (problem "unusual encoding")

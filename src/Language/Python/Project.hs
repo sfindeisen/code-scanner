@@ -2,20 +2,23 @@
 -- | Connects the modules of a Python project: follows names through assignments and
 -- imports to where they are defined.
 --
--- Unlike the rules for malice, this trusts the code to be straightforward. Where a
--- name has several meanings, such as in the branches of an "if", the first one wins.
+-- The code is not trusted. A name keeps every meaning that any statement may give it,
+-- whether or not that statement looks as if it ran, and whatever cannot be followed is
+-- 'Unknown'. So a name has a certain meaning only if it has no other one.
 module Language.Python.Project
-    ( Project, PythonModule (..), Target (..)
-    , ancestors, definitions, dottedName, elements, importedNames, isTest, locate
-    , located, makeProject, packageDirectory, projectModules, qualifiedName, starModules
-    , target, valuesOf
+    ( Ancestor (..), Binding (..), Patch (..), Project, PythonModule (..), Target (..)
+    , ancestors, bindingsOf, classBindings, classes, definitions, dottedName, elements, enclosing
+    , importedNames, inside, isCritical, locate, makeProject, missingImports, moduleAt, packageDirectory, patches
+    , projectModules, qualifiedName, starModules, targets, topLevelNames
+    , unusedTests, valuesOf, writtenImports
     ) where
 
-import Data.List (sortOn)
+import Control.Monad.Trans.State.Strict
+import Data.Char (isAlphaNum)
+import Data.Containers.ListUtils (nubOrd)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
-import Data.Ord (Down (..))
+import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe, maybeToList)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -27,44 +30,84 @@ import Language.Python.Syntax
 data PythonModule = PythonModule
     { modulePath :: !FilePath
     , moduleTree :: Module
-    , topLevel :: [Stmt]                -- ^ what runs on import, outside of functions and classes
-    , scope :: Map Text Binding
-    , assigned :: Map Text [Expr]       -- ^ also what is added to a list with += or append
+    , scope :: Map Text [Binding]
     , stars :: [Reference]              -- ^ modules imported with "*"
     }
 
-data Binding = Definition Stmt | Imported Reference | Value
+-- | What a statement does to a name.
+data Binding
+    = Definition Stmt                   -- ^ a function or a class
+    | Imported Reference
+    | Value Expr
+    | Added Expr                        -- ^ added to a list or dictionary, as with += or append
+    | Unclear                           -- ^ bound in a way that we do not follow
 
 -- | A dotted name, relative to a directory or to where Python looks for modules.
 data Reference = Absolute [Text] | Relative FilePath [Text]
 
--- | What a name refers to.
+-- | What a name may refer to.
 data Target
     = Object !FilePath !Text            -- ^ something at the top level of a module
     | ModuleAt !FilePath
     | Directory !FilePath               -- ^ a package without an __init__.py
     | Outside !Text                     -- ^ a dotted name that is not in the project
+    | Unknown
     deriving (Eq, Ord, Show)
 
 data Project = Project
     { modules :: Map FilePath PythonModule
     , directories :: Set FilePath       -- ^ those with modules in or below them
-    , roots :: [FilePath]               -- ^ where absolute imports may start, the likeliest first
+    , starts :: Map Text [FilePath]     -- ^ where absolute imports of a name may start
+    , starred :: Map FilePath [FilePath]-- ^ the modules whose names a module has by star imports
+    , meanings :: Memory
+    , patches :: [Patch]
+    , unusedTests :: [FilePath]         -- ^ modules that look like tests and that no other module uses
     }
 
+-- | Code that changes a module or class from outside of it, so that reading the latter
+-- does not tell what it does. No name: which part of it is not clear.
+data Patch = Patch { patchPath :: !FilePath, patchLine :: !Int, patchOf :: !Target, patchName :: Maybe Text }
+
+type Key = (FilePath, Text)
+
 makeProject :: [(FilePath, Module)] -> Project
-makeProject trees = Project
-    { modules = found
-    , directories = known
-    , roots = sortOn (\d -> (not (has d "manage.py"), length (splitDirectories d), d)) (filter isRoot (Set.toList known))
-    }
+makeProject trees = final { unusedTests = unused, patches = found }
   where
-    found = Map.fromList [(name, makeModule name tree) | (name, tree) <- trees]
-    known = Set.fromList (concatMap (enclosing . fst) trees)
-    packages = Set.fromList [takeDirectory name | (name, _) <- trees, takeFileName name == "__init__.py"]
+    plain = connect (Map.fromList [(name, makeModule name tree) | (name, tree) <- trees])
+    unused = findUnusedTests plain
+    found = findPatches plain { unusedTests = unused }
+    final = connect (foldr blur (modules plain) found)
+    -- Whatever a patched module says about the name may be wrong.
+    blur patch = case patch of
+        Patch { patchOf = ModuleAt p, patchName = Just n } -> Map.adjust (\m -> m { scope = Map.insertWith (flip (++)) n [Unclear] (scope m) }) p
+        Patch { patchOf = ModuleAt p, patchName = Nothing } -> Map.adjust (\m -> m { scope = Map.map (++ [Unclear]) (scope m) }) p
+        _ -> id
+
+connect :: Map FilePath PythonModule -> Project
+connect found = project { meanings = execState (mapM_ (meaningOf project) keys) Map.empty }
+  where
+    project = Project { modules = found, directories = known, starts = beginnings, starred = starMap
+                      , meanings = Map.empty, patches = [], unusedTests = [] }
+    keys = [(p, n) | (p, m) <- Map.toList found, n <- Map.keys (scope m)]
+    known = Set.fromList (concatMap enclosing (Map.keys found))
+    packages = Set.fromList [takeDirectory name | name <- Map.keys found, takeFileName name == "__init__.py"]
     withPackages = Set.map takeDirectory packages
-    has d name = (d `inside` name) `Map.member` found
-    isRoot d = not (d `Set.member` packages) && (d == "." || has d "manage.py" || d `Set.member` withPackages)
+    isRoot d = not (d `Set.member` packages)
+        && (d == "." || (d `inside` "manage.py") `Map.member` found || d `Set.member` withPackages)
+    beginnings = Map.map nubOrd $ Map.fromListWith (++) $
+        [(T.pack (dropExtension (takeFileName p)), [d]) | p <- Map.keys found, let d = takeDirectory p, isRoot d]
+        ++ [(T.pack (takeFileName p), [d]) | p <- Set.toList known, p /= ".", let d = takeDirectory p, isRoot d]
+    starMap = Map.mapWithKey (\p _ -> drop 1 (reachable (\q -> Map.findWithDefault [] q starsOf) [p])) starsOf
+    starsOf = Map.map (\m -> [p | r <- stars m, ModuleAt p <- findModule project (modulePath m) r]) (Map.filter (not . null . stars) found)
+
+-- | Items and everything reachable from them, each once.
+reachable :: Ord a => (a -> [a]) -> [a] -> [a]
+reachable next = go Set.empty
+  where
+    go _ [] = []
+    go seen (a : rest)
+        | a `Set.member` seen = go seen rest
+        | otherwise = a : go (Set.insert a seen) (next a ++ rest)
 
 -- | The directories that contain a file, the innermost first. The outermost is ".".
 enclosing :: FilePath -> [FilePath]
@@ -76,118 +119,214 @@ inside :: FilePath -> FilePath -> FilePath
 inside "." name = name
 inside d name = d </> name
 
+-- * What modules and classes bind
+
 makeModule :: FilePath -> Module -> PythonModule
 makeModule name tree = PythonModule
     { modulePath = name
     , moduleTree = tree
-    , topLevel = statements
-    , scope = Map.fromListWith preferred (concatMap bound statements)
-    , assigned = Map.fromListWith (flip (++)) [(n, [v]) | s <- statements, (n, v) <- assignment s]
-    , stars = [reference level parent | Stmt _ (ImportFrom level parent [("*", _)]) <- statements]
+    , scope = collect name tree
+    , stars = [reference name level parent | Stmt _ (ImportFrom level parent [("*", _)]) <- everyStatement tree]
     }
+
+-- | The names that a block binds, whatever their conditions, in the order of the code.
+collect :: FilePath -> [Stmt] -> Map Text [Binding]
+collect name block = Map.fromListWith (flip (++)) (map (fmap pure) (concatMap bound statements ++ concatMap global (everyStatement block)))
   where
-    statements = closure onImport tree
-    onImport s = case statement s of
+    statements = closure onExecution block
+    onExecution s = case statement s of
         Function {} -> []
         Class {} -> []
         _ -> nestedStatements s
-    -- The earlier one of two, but a default value never hides what it stands in for.
-    preferred later Value = later
-    preferred _ earlier = earlier
-    bound s = case statement s of
+    bound s = walrus s ++ case statement s of
         Function { functionName = n } -> [(n, Definition s)]
         Class { className = n } -> [(n, Definition s)]
         Import names -> [ (fromMaybe first as, Imported (Absolute (maybe [first] (const parts) as)))
                         | (full, as) <- names, let { parts = T.splitOn "." full; first = head parts } ]
         ImportFrom level parent names ->
-            [ (fromMaybe n as, Imported (reference level (if T.null parent then n else parent <> "." <> n)))
+            [ (fromMaybe n as, Imported (reference name level (if T.null parent then n else parent <> "." <> n)))
             | (n, as) <- names, n /= "*" ]
-        _ -> [(n, Value) | (n, _) <- assignment s]
-    reference level dotted
-        | level == 0 = Absolute parts
-        | otherwise = Relative (fromMaybe "." (listToMaybe (drop (level - 1) (enclosing name)))) parts
-      where parts = filter (not . T.null) (T.splitOn "." dotted)
+        Assign ts v -> concatMap (`assign` v) ts
+        AnnotatedAssign t _ (Just v) -> assign t v
+        AugmentedAssign (Expr _ (Name n)) _ v -> [(n, Added v)]
+        AugmentedAssign t _ _ -> unclear t
+        ExprStmt (Expr _ (Call (Expr _ (Attribute (Expr _ (Name n)) method)) arguments)) -> case (method, arguments) of
+            ("append", [Positional v]) -> [(n, Added (listOf v))]
+            ("insert", [_, Positional v]) -> [(n, Added (listOf v))]
+            ("extend", [Positional v]) -> [(n, Added v)]
+            ("update", [Positional v]) -> [(n, Added v)]
+            _ -> []
+        For _ t _ _ _ -> unclear t
+        With _ items _ -> concatMap unclear (mapMaybe snd items)
+        Try _ handlers _ _ -> [(n, Unclear) | Handler _ _ (Just n) _ <- handlers]
+        Match _ cases -> [(n, Unclear) | Case p _ _ <- cases, n <- captured p]
+        Delete ts -> concatMap unclear ts
+        TypeAlias n _ v -> [(n, Value v)]
+        _ -> []
+    walrus s = [(n, Value v) | Expr _ (Walrus n v) <- everyExpression (ownExpressions s)]
+    assign t v = case (shape t, shape v) of
+        (Name n, _) -> [(n, Value v)]
+        (Collection _ ts, Collection _ vs) | length ts == length vs, not (any isStarred (ts ++ vs)) -> concat (zipWith assign ts vs)
+        (Subscript (Expr _ (Name n)) key, _) -> [(n, Added v { shape = Dict [(Just key, v)] })]
+        _ -> unclear t
+    unclear t = case shape t of
+        Name n -> [(n, Unclear)]
+        Collection _ ts -> concatMap unclear ts
+        Starred t' -> unclear t'
+        Subscript t' _ -> unclear t'
+        _ -> []
+    listOf v = v { shape = Collection List [v] }
+    isStarred e = case shape e of { Starred _ -> True; _ -> False }
+    -- A function can bind names of its module.
+    global s = case statement s of
+        Function { functionBody = body }
+            | names@(_ : _) <- concat [ns | Stmt _ (Declare "global" ns) <- everyStatement body] -> [(n, Unclear) | n <- names]
+        _ -> []
 
--- | What a statement assigns to names or adds to lists.
-assignment :: Stmt -> [(Text, Expr)]
-assignment s = case statement s of
-    Assign targets v -> [(n, v) | Expr _ (Name n) <- targets]
-    AnnotatedAssign (Expr _ (Name n)) _ (Just v) -> [(n, v)]
-    AugmentedAssign (Expr _ (Name n)) _ v -> [(n, v)]
-    ExprStmt (Expr _ (Call (Expr _ (Attribute (Expr _ (Name n)) method)) arguments))
-        | method == "append", [Positional v] <- arguments -> [(n, v { shape = Collection List [v] })]
-        | method == "extend", [Positional v] <- arguments -> [(n, v)]
-        | method == "insert", [_, Positional v] <- arguments -> [(n, v { shape = Collection List [v] })]
-    _ -> []
+captured :: Pattern -> [Text]
+captured p = case p of
+    PatternValue _ -> []
+    PatternSequence ps -> concatMap captured ps
+    PatternMapping entries rest -> concatMap (captured . snd) entries ++ maybeToList rest
+    PatternClass _ ps named -> concatMap captured (ps ++ map snd named)
+    PatternStar n -> maybeToList n
+    PatternAs q n -> maybe [] captured q ++ maybeToList n
+    PatternOr ps -> concatMap captured ps
 
+reference :: FilePath -> Int -> Text -> Reference
+reference from level dotted
+    | level == 0 = Absolute parts
+    | otherwise = Relative (fromMaybe "." (listToMaybe (drop (level - 1) (enclosing from)))) parts
+  where parts = filter (not . T.null) (T.splitOn "." dotted)
+
+-- | What the body of a class binds.
+classBindings :: PythonModule -> Stmt -> Map Text [Binding]
+classBindings m s = case statement s of
+    Class { classBody = body } -> collect (modulePath m) body
+    _ -> Map.empty
+
+-- | The modules of the application, without tests that it does not use.
 projectModules :: Project -> [PythonModule]
-projectModules = Map.elems . modules
+projectModules project = Map.elems (Map.withoutKeys (modules project) (Set.fromList (unusedTests project)))
 
--- | Whether a file belongs to the tests.
-isTest :: FilePath -> Bool
-isTest name = any (`elem` ["test", "tests", "testing"]) (splitDirectories name)
-    || any (`T.isPrefixOf` file) ["test_", "tests.", "test.", "conftest."] || "_test.py" `T.isSuffixOf` file
-    || "_tests.py" `T.isSuffixOf` file
-  where file = T.pack (takeFileName name)
+moduleAt :: Project -> FilePath -> Maybe PythonModule
+moduleAt project p = Map.lookup p (modules project)
+
+-- | The names at which absolute imports from the project start.
+topLevelNames :: Project -> [(Text, FilePath)]
+topLevelNames project = [(n, d `inside` T.unpack n) | (n, d : _) <- Map.toList (starts project)]
+
+-- | The modules whose names a module has by star imports, directly or not.
+starModules :: Project -> PythonModule -> [PythonModule]
+starModules project m = mapMaybe (moduleAt project) (Map.findWithDefault [] (modulePath m) (starred project))
+
+-- | The classes of a module, wherever they are defined.
+classes :: PythonModule -> [Stmt]
+classes m = [s | s@(Stmt _ Class {}) <- everyStatement (moduleTree m)]
 
 -- * Following names
 
--- | Steps after which a chain of imports counts as a circle.
-maxSteps :: Int
-maxSteps = 30
+type Memory = Map Key (Maybe (Set Target))
 
--- | What an expression refers to, if it is a name or an attribute. A name that the
--- module does not define counts as one from outside, such as a built-in function.
-target :: Project -> PythonModule -> Expr -> Maybe Target
-target = targetWithin maxSteps
+-- | Everything that an expression may refer to: names, attributes and choices between
+-- them. A name that nothing defines counts as one from outside, such as a built-in
+-- function. The result is never empty.
+targets :: Project -> PythonModule -> Expr -> [Target]
+targets project m e = Set.toList (evalState (ofExpression project m e) (meanings project))
 
-targetWithin :: Int -> Project -> PythonModule -> Expr -> Maybe Target
-targetWithin steps project m e = case shape e of
-    Name n -> case inScope steps project m n of
-        Nothing | n `Map.notMember` scope m -> Just (Outside n)
-        found -> found
-    Attribute v n -> targetWithin steps project m v >>= attributeWithin steps project n
-    _ -> Nothing
+ofExpression :: Project -> PythonModule -> Expr -> State Memory (Set Target)
+ofExpression project m e = case shape e of
+    Name n -> nameIn project m n >>= \found -> pure (if Set.null found then Set.singleton (Outside n) else found)
+    Attribute v n -> ofExpression project m v >>= stepInto project n
+    Conditional _ a b -> bounded . Set.unions <$> mapM (ofExpression project m) [a, b]
+    Boolean _ vs -> bounded . Set.unions <$> mapM (ofExpression project m) vs
+    _ -> pure (Set.singleton Unknown)
 
--- | What a name in the scope of a module refers to.
-inScope :: Int -> Project -> PythonModule -> Text -> Maybe Target
-inScope steps project m n
-    | steps <= 0 = Nothing
-    | otherwise = case Map.lookup n (scope m) of
-        Just (Definition _) -> Just here
-        Just (Imported reference) -> dereference (steps - 1) project (modulePath m) reference
-        Just Value -> Just $ fromMaybe here $ case Map.lookup n (assigned m) of
-            Just [v] | isReference v -> targetWithin (steps - 1) project m v
-            _ -> Nothing
-        Nothing -> listToMaybe [other | other <- throughStars, n `Map.member` scope other]
-            >>= \other -> inScope (steps - 1) project other n
+-- | The meanings of a name that a module binds itself or by star imports. Empty if it
+-- does neither.
+nameIn :: Project -> PythonModule -> Text -> State Memory (Set Target)
+nameIn project m n = bounded . Set.unions <$> mapM (meaningOf project)
+    ([(modulePath m, n) | n `Map.member` scope m] ++ [(modulePath other, n) | other <- starModules project m, other `exports` n])
+
+-- | Whether "from MODULE import *" gets a name that the module binds.
+exports :: PythonModule -> Text -> Bool
+exports m n = n `Map.member` scope m && case Map.lookup "__all__" (scope m) of
+    Just [Value v] | Collection _ items <- shape v, Just names <- mapM constant items -> n `elem` names
+    Just _ -> True
+    Nothing -> not ("_" `T.isPrefixOf` n)
+  where constant e = case shape e of { Str t -> Just t; _ -> Nothing }
+
+-- | The meanings of a name that a module binds itself. Circles are unknown.
+meaningOf :: Project -> Key -> State Memory (Set Target)
+meaningOf project key@(p, n) = gets (Map.lookup key) >>= \known -> case known of
+    Just (Just found) -> pure found
+    Just Nothing -> pure (Set.singleton Unknown)
+    Nothing -> do
+        modify (Map.insert key Nothing)
+        found <- bounded . Set.unions <$> mapM meaning (maybe [] (\m -> Map.findWithDefault [] n (scope m)) (moduleAt project p))
+        let complete = if Set.null found then Set.singleton (Object p n) else found
+        modify (Map.insert key (Just complete))
+        pure complete
   where
-    here = Object (modulePath m) n
-    throughStars = closureOnce (\other -> [found | ModuleAt p <- starModules project other, Just found <- [Map.lookup p (modules project)]]) [m]
+    meaning binding = case binding of
+        Definition _ -> pure here
+        -- What does not lead any further stands for itself.
+        Value v | Just m <- moduleAt project p, isReference v -> Set.map (\t -> if t == Unknown then Object p n else t) <$> ofExpression project m v
+                | otherwise -> pure here
+        Added _ -> pure Set.empty
+        Imported r -> dereference project p r
+        Unclear -> pure (Set.singleton Unknown)
+    here = Set.singleton (Object p n)
     isReference v = case shape v of
-        Name other -> other /= n
+        Name _ -> True
         Attribute inner _ -> isReference inner
+        Conditional _ a b -> isReference a || isReference b
+        Boolean _ vs -> any isReference vs
         _ -> False
 
--- | Modules and everything reachable from them, each once: star imports may be circular.
-closureOnce :: (PythonModule -> [PythonModule]) -> [PythonModule] -> [PythonModule]
-closureOnce next = go Set.empty
-  where
-    go _ [] = []
-    go seen (m : rest)
-        | modulePath m `Set.member` seen = go seen rest
-        | otherwise = m : go (Set.insert (modulePath m) seen) (next m ++ rest)
+-- | More meanings than this are none.
+bounded :: Set Target -> Set Target
+bounded found = if Set.size found > 12 then Set.singleton Unknown else found
 
-attributeWithin :: Int -> Project -> Text -> Target -> Maybe Target
-attributeWithin steps project n from = case from of
-    Outside "" -> Just (fromMaybe (Outside n) (findModule project "." (Absolute [n])))
-    Outside d -> Just (Outside (d <> "." <> n))
-    Directory d -> child project d n
-    Object _ _ -> Nothing
-    ModuleAt p -> case Map.lookup p (modules project) >>= \m -> inScope steps project m n of
-        Just found -> Just found
-        Nothing | takeFileName p == "__init__.py" -> child project (takeDirectory p) n
-                | otherwise -> Nothing
+stepInto :: Project -> Text -> Set Target -> State Memory (Set Target)
+stepInto project n found = bounded . Set.unions <$> mapM step (Set.toList found)
+  where
+    step from = case from of
+        Outside d -> pure (Set.singleton (Outside (d <> "." <> n)))
+        Directory d -> pure (orUnknown (child project d n))
+        -- An attribute wins over a module of the same name, as it does in Python.
+        ModuleAt p | Just m <- moduleAt project p -> nameIn project m n >>= \attribute -> pure $
+            if not (Set.null attribute) then attribute
+            else orUnknown (if takeFileName p == "__init__.py" then child project (takeDirectory p) n else Nothing)
+        _ -> pure (Set.singleton Unknown)
+    orUnknown = Set.singleton . fromMaybe Unknown
+
+-- | Follow an imported name: the last part of it may be anything in the module that the
+-- others lead to.
+dereference :: Project -> FilePath -> Reference -> State Memory (Set Target)
+dereference project from r = case r of
+    Relative d parts -> follow d parts
+    Absolute parts -> case beginningsOf project from parts of
+        [] -> pure outside
+        ds -> bounded . Set.unions <$> mapM start ds
+      where
+        outside = Set.singleton (Outside (T.intercalate "." parts))
+        start d = follow d parts >>= \found -> pure $
+            -- A library wins over a directory of the same name without an __init__.py.
+            if found == Set.singleton Unknown && isOnlyDirectory d then outside else found
+        isOnlyDirectory d = case child project d (T.concat (take 1 parts)) of { Just (Directory _) -> True; _ -> False }
+  where
+    follow d parts = case findModule project from (Relative d (take (length parts - 1) parts)) of
+        [] -> foldl (\found n -> found >>= stepInto project n) (pure (Set.singleton (packageAt project d))) parts
+        found -> foldl (\known n -> known >>= stepInto project n) (pure (Set.fromList found)) (drop (length parts - 1) parts)
+
+-- | The directories in which Python may find an absolute name: those around the importing
+-- file, or else any.
+beginningsOf :: Project -> FilePath -> [Text] -> [FilePath]
+beginningsOf project from parts = if null near then found else near
+  where
+    found = Map.findWithDefault [] (T.concat (take 1 parts)) (starts project)
+    near = filter (`elem` enclosing from) found
 
 -- | A module or package directly below a directory, in the order in which Python looks.
 child :: Project -> FilePath -> Text -> Maybe Target
@@ -201,112 +340,236 @@ child project d n
     directory = d `inside` T.unpack n
     file = directory <.> "py"
 
--- | Find a module by its name, seen from a file of the project.
-findModule :: Project -> FilePath -> Reference -> Maybe Target
-findModule project from reference = case reference of
-    Relative d parts -> descend d parts
-    Absolute parts -> listToMaybe (mapMaybe (`descend` parts) near)
-  where
-    near = sortOn (\d -> Down (d `elem` enclosing from)) (roots project)
-    descend = foldl (\found n -> found >>= below n) . Just . packageAt project
-    below n found = case found of
-        Directory d -> child project d n
-        ModuleAt p | takeFileName p == "__init__.py" -> child project (takeDirectory p) n
-        _ -> Nothing
-
 -- | A directory, or the module that stands for it.
 packageAt :: Project -> FilePath -> Target
 packageAt project d = if package `Map.member` modules project then ModuleAt package else Directory d
   where package = d `inside` "__init__.py"
 
--- | Follow an imported name.
-dereference :: Int -> Project -> FilePath -> Reference -> Maybe Target
-dereference steps project from reference
-    | steps <= 0 = Nothing
-    | otherwise = case reference of
-        Relative d parts -> follow (packageAt project d) parts
-        -- From the longest prefix that is a module on, an attribute wins over a module of
-        -- the same name, as it does in Python.
-        Absolute parts -> case [ (found, drop n parts) | n <- [max 1 (length parts - 1), length parts - 2 .. 1]
-                                                       , Just found <- [findModule project from (Absolute (take n parts))] ] of
-            (Directory d, rest) : _ | Nothing <- follow (Directory d) rest -> outside parts
-            (found, rest) : _ -> follow found rest
-            [] -> outside parts
+-- | The modules that a name may stand for, as in "from NAME import *".
+findModule :: Project -> FilePath -> Reference -> [Target]
+findModule project from r = case r of
+    Relative d parts -> descend parts d
+    Absolute parts -> concatMap (descend parts) (beginningsOf project from parts)
   where
-    outside = Just . Outside . T.intercalate "."
-    follow = foldl (\found n -> found >>= attributeWithin (steps - 1) project n) . Just
+    descend parts d = maybeToList (foldl (\found n -> found >>= below n) (Just (packageAt project d)) parts)
+    below n found = case found of
+        Directory d -> child project d n
+        ModuleAt p | takeFileName p == "__init__.py" -> child project (takeDirectory p) n
+        _ -> Nothing
 
 -- | What a dotted name in a string refers to, such as "shop.views.index".
-locate :: Project -> PythonModule -> Text -> Maybe Target
-locate project m name = dereference maxSteps project (modulePath m) (Absolute (T.splitOn "." name))
+locate :: Project -> PythonModule -> Text -> [Target]
+locate project m name = Set.toList (evalState (dereference project (modulePath m) (Absolute (T.splitOn "." name))) (meanings project))
 
 -- | The directory of a package, given its dotted name.
 packageDirectory :: Project -> PythonModule -> Text -> Maybe FilePath
 packageDirectory project m name = case locate project m name of
-    Just (Directory d) -> Just d
-    Just (ModuleAt p) | takeFileName p == "__init__.py" -> Just (takeDirectory p)
+    [Directory d] -> Just d
+    [ModuleAt p] | takeFileName p == "__init__.py" -> Just (takeDirectory p)
     _ -> Nothing
 
 -- * What names stand for
 
--- | The module of a target within the project.
-located :: Project -> Target -> Maybe PythonModule
-located project t = case t of
-    Object p _ -> Map.lookup p (modules project)
-    ModuleAt p -> Map.lookup p (modules project)
-    _ -> Nothing
+-- | All that is known about an object in the project, with its module.
+bindingsOf :: Project -> Target -> [(PythonModule, Binding)]
+bindingsOf project t = case t of
+    Object p n -> [(m, b) | Just m <- [moduleAt project p], b <- Map.findWithDefault [] n (scope m)]
+    _ -> []
 
--- | The class or function that a target refers to.
-definitions :: Project -> Target -> Maybe (PythonModule, Stmt)
-definitions project t = case t of
-    Object _ n -> do
-        m <- located project t
-        Definition s <- Map.lookup n (scope m)
-        Just (m, s)
-    _ -> Nothing
+-- | The classes and functions that a target refers to.
+definitions :: Project -> Target -> [(PythonModule, Stmt)]
+definitions project t = [(m, s) | (m, Definition s) <- bindingsOf project t]
 
--- | All values that a module assigns to a name or adds to it.
-valuesOf :: PythonModule -> Text -> [Expr]
-valuesOf m n = Map.findWithDefault [] n (assigned m)
+-- | All values that are assigned to an object or added to it.
+valuesOf :: [Binding] -> [Expr]
+valuesOf found = concat [case b of { Value v -> [v]; Added v -> [v]; _ -> [] } | b <- found]
 
--- | The items of a list that may be put together from others, with their modules.
+-- | The items of a list that may be put together from others, with their modules. What
+-- cannot be followed is an item as it is written.
+--
+-- A few lines can describe a list of any size, so the same holds for what is left after
+-- many steps.
 elements :: Project -> PythonModule -> Expr -> [(PythonModule, Expr)]
-elements project = go Set.empty
+elements project start whole = go (5000 :: Int) [Right (Set.empty, start, whole)]
   where
-    go seen m e = case shape e of
-        Collection _ items -> concatMap (item seen m) items
-        Binary a "+" b -> go seen m a ++ go seen m b
-        Conditional _ a b -> go seen m a ++ go seen m b
-        Call (Expr _ (Name n)) [Positional v] | n `elem` ["list", "tuple", "sorted"] -> go seen m v
-        _ | Just t@(Object _ n) <- target project m e, Just m' <- located project t, values@(_ : _) <- valuesOf m' n ->
+    -- Either an item or a list, with the lists around the latter.
+    go _ [] = []
+    go steps (Left item : rest) = item : go steps rest
+    go steps (Right list@(_, m, e) : rest)
+        | steps <= 0 = (m, e) : go steps rest
+        | otherwise = go (steps - 1) (parts list ++ rest)
+    parts (around, m, e) = case shape e of
+        Collection _ items -> [case shape i of { Starred v -> inner v; _ -> Left (m, i) } | i <- items]
+        Dict entries -> [Left (m, v) | (_, v) <- entries]
+        Binary a "+" b -> [inner a, inner b]
+        Conditional _ a b -> [inner a, inner b]
+        Boolean _ vs -> map inner vs
+        Call (Expr _ (Name n)) [Positional v] | n `elem` ["list", "tuple", "sorted"] -> [inner v]
+        _ -> concatMap ofTarget (targets project m e)
+      where
+        inner v = Right (around, m, v)
+        ofTarget t
             -- Within its own value, a name stands for what it contained before.
-            if t `Set.member` seen then [] else concatMap (go (Set.insert t seen) m') values
-        _ -> [(m, e)]
-    item seen m e = case shape e of
-        Starred v -> go seen m v
-        _ -> [(m, e)]
+            | t `Set.member` around = []
+            | found@(_ : _) <- bindingsOf project t = map (ofBinding t) found
+            | otherwise = [Left (m, e)]
+        ofBinding t found = case found of
+            (m', Value v) -> Right (Set.insert t around, m', v)
+            (m', Added v) -> Right (Set.insert t around, m', v)
+            _ -> Left (m, e)
 
--- | The classes from which a class inherits, directly or not: those in the project, and
--- the names of the others.
-ancestors :: Project -> PythonModule -> Stmt -> [Either Text (PythonModule, Stmt)]
-ancestors project = go Set.empty
+data Ancestor
+    = Library !Text                     -- ^ a class from outside the project
+    | Own PythonModule Stmt
+    | Hidden                            -- ^ something that we cannot tell
+
+-- | The classes from which a class inherits, directly or not, each once and roughly in
+-- the order in which Python looks for a method. No honest class has hundreds of them.
+ancestors :: Project -> PythonModule -> Stmt -> [Ancestor]
+ancestors project m s = go Set.empty (basesOf m s)
   where
-    go seen m s = case statement s of
-        Class { bases = arguments } -> concat
-            [ maybe [Left (qualifiedName project t)] (\(m', s') -> Right (m', s') : go (Set.insert t seen) m' s')
-                (definitions project t)
-            | Positional e <- arguments, Just t <- [target project m (withoutIndex e)], t `Set.notMember` seen ]
+    go _ [] = []
+    go seen (t : rest)
+        | Set.size seen > 300 = [Hidden]
+        | t /= Unknown && t `Set.member` seen = go seen rest
+        | otherwise = case t of
+            Outside n -> Library n : go seen' rest
+            _ | found@(_ : _) <- bindingsOf project t -> own found
+            _ -> Hidden : go seen' rest
+      where
+        seen' = Set.insert t seen
+        own found = case [(m', s') | (m', Definition s'@(Stmt _ Class {})) <- found] of
+            [(m', s')] | length found == 1 -> Own m' s' : go seen' (basesOf m' s' ++ rest)
+            several -> Hidden : map (uncurry Own) several ++ go seen' (concatMap (uncurry basesOf) several ++ rest)
+    basesOf m' s' = case statement s' of
+        Class { bases = arguments } -> concatMap (ofArgument m') arguments
         _ -> []
+    ofArgument m' argument = case argument of
+        Positional e -> certain (targets project m' (withoutIndex e))
+        Named _ _ -> []
+        Unpacked _ -> [Unknown]
+    certain ts = [Unknown | length ts > 1] ++ ts
     withoutIndex e = case shape e of { Subscript v _ -> v; _ -> e }
+
+-- * Imports
+
+-- | Every import in a module, also within functions, with its line.
+references :: PythonModule -> [(Int, Reference)]
+references m = concat [map ((,) line) (found s) | Stmt line s <- everyStatement (moduleTree m)]
+  where
+    found s = case s of
+        Import names -> [Absolute (T.splitOn "." n) | (n, _) <- names]
+        ImportFrom level parent names ->
+            [ reference (modulePath m) level (T.intercalate "." (filter (not . T.null) [parent, if n == "*" then "" else n]))
+            | (n, _) <- names ]
+        _ -> []
 
 -- | What a module imports.
 importedNames :: Project -> PythonModule -> [Target]
-importedNames project m = starModules project m
-    ++ mapMaybe (dereference maxSteps project (modulePath m)) [r | Imported r <- Map.elems (scope m)]
+importedNames project m = nubOrd (concat [Set.toList (evalState (dereference project (modulePath m) r) (meanings project)) | (_, r) <- references m])
 
--- | The modules of the project from which a module imports everything.
-starModules :: Project -> PythonModule -> [Target]
-starModules project m = mapMaybe (findModule project (modulePath m)) (stars m)
+-- | The absolute names that a module imports, as they are written.
+writtenImports :: PythonModule -> [Text]
+writtenImports m = nubOrd [T.intercalate "." parts | (_, Absolute parts) <- references m]
+
+-- | The modules on the way to a name.
+modulesTowards :: Project -> FilePath -> Reference -> [FilePath]
+modulesTowards project from r = nubOrd $ case r of
+    Relative d parts -> along parts d
+    Absolute parts -> concatMap (along parts) (beginningsOf project from parts)
+  where along parts d = concat [[p | ModuleAt p <- findModule project from (Relative d (take n parts))] | n <- [0 .. length parts]]
+
+-- | Imports from the project that lead to no source file, with their lines: the module may
+-- be missing, compiled or made at run time.
+missingImports :: Project -> PythonModule -> [(Int, Text)]
+missingImports project m = nubOrd
+    [ (line, T.pack (if null dots then "" else dots) <> T.intercalate "." parts)
+    | Stmt line s <- everyStatement (moduleTree m), (dots, r, parts) <- modulesIn s, isOurs r, null (findModule project (modulePath m) r) ]
+  where
+    modulesIn s = case s of
+        Import names -> [("", Absolute parts, parts) | (n, _) <- names, let parts = T.splitOn "." n]
+        ImportFrom level parent _ | not (T.null parent) -> [(replicate level '.', reference (modulePath m) level parent, T.splitOn "." parent)]
+        _ -> []
+    isOurs r = case r of
+        Relative _ _ -> True
+        Absolute parts -> or [True | d <- beginningsOf project (modulePath m) parts, Just (ModuleAt _) <- [child project d (T.concat (take 1 parts))]]
+
+-- * Code that is not what it seems
+
+-- | Whether a file belongs to the tests, judging by its name.
+looksLikeTest :: FilePath -> Bool
+looksLikeTest name = any (`elem` ["test", "tests", "testing"]) (splitDirectories name)
+    || any (`T.isPrefixOf` file) ["test_", "tests.", "test.", "conftest."]
+    || any (`T.isSuffixOf` file) ["_test.py", "_tests.py"]
+  where file = T.pack (takeFileName name)
+
+-- | Anybody can call a file a test. It is one only if nothing else imports it or names it
+-- in a string, as in include("shop.urls").
+findUnusedTests :: Project -> [FilePath]
+findUnusedTests project = filter (`Set.notMember` used) (filter looksLikeTest paths)
+  where
+    paths = Map.keys (modules project)
+    used = Set.fromList (reachable next (filter (not . looksLikeTest) paths))
+    next p = case moduleAt project p of
+        Nothing -> []
+        Just m -> concatMap (modulesTowards project p) (map snd (references m) ++ inStrings m)
+    inStrings m = [ Absolute (T.splitOn "." t) | s <- everyStatement (moduleTree m), Expr _ (Str t) <- everyExpression (ownExpressions s)
+                  , T.any (== '.') t, T.compareLength t 200 == LT, T.all (\c -> isAlphaNum c || c == '_' || c == '.') t ]
+
+findPatches :: Project -> [Patch]
+findPatches project =
+    [ Patch (modulePath m) line t n
+    | m <- projectModules project, s@(Stmt line _) <- everyStatement (moduleTree m), (base, n, value) <- changes m s
+    , t <- if isGlobals base then [ModuleAt (modulePath m)] else if isGlobal m base then targets project m base else [Unknown | not (isSelf base)]
+    , isPatch t n value ]
+  where
+    -- A module or an object, the name in it, if that is constant, and its new value.
+    changes m s = calls m s ++ case statement s of
+        Assign ts v -> concatMap (changed (Just v)) ts
+        AugmentedAssign t _ _ -> changed Nothing t
+        AnnotatedAssign t _ v -> changed v t
+        Delete ts -> concatMap (changed Nothing) ts
+        _ -> []
+    changed v t = case shape t of
+        Subscript (Expr _ (Call f [])) key | isGlobals f -> [(f, constant key, v)]
+        Attribute base n -> [(base, Just n, v)]
+        Subscript (Expr _ (Attribute base "__dict__")) _ -> [(base, Nothing, v)]
+        Subscript (Expr _ (Attribute base n)) _ -> [(base, Just n, v)]
+        Collection _ ts -> concatMap (changed Nothing) ts
+        _ -> []
+    calls m s = concat [ofCall m f arguments | Expr _ (Call f arguments) <- everyExpression (ownExpressions s)]
+    ofCall m f arguments = case (shape f, arguments) of
+        (Attribute (Expr _ (Call g [])) "update", _) | isGlobals g -> [(g, Nothing, Nothing)]
+        (Attribute (Expr _ (Attribute base n)) method, _) | method `elem` mutators, n /= "objects" -> [(base, Just n, Nothing)]
+        (Attribute base "add_to_class", Positional k : _) -> [(base, constant k, Nothing)]
+        (_, Positional base : Positional k : _) | targets project m f `elem` [[Outside "setattr"], [Outside "delattr"]] -> [(base, constant k, Nothing)]
+        _ -> []
+    mutators = ["append", "extend", "insert", "remove", "pop", "clear", "update"] :: [Text]
+    constant k = case shape k of { Str n -> Just n; _ -> Nothing }
+    isGlobals f = case shape f of { Name n -> n `elem` ["globals", "vars", "locals"]; _ -> False }
+    -- Not a local variable or a parameter.
+    isGlobal m base = case shape base of
+        Name n -> n `Map.member` scope m
+        Attribute inner _ -> isGlobal m inner
+        _ -> False
+    isPatch t n value = case t of
+        ModuleAt _ -> True
+        Outside d -> not (isText value) && (d, n) /= ("os", Just "environ")
+        Object _ _ -> or [True | (_, Stmt _ Class {}) <- definitions project t]
+            || maybe True (\n' -> "__" `T.isPrefixOf` n' || isCritical n') n && or [True | (_, Stmt _ Function {}) <- definitions project t]
+            || maybe False isCritical n
+        _ -> maybe False isCritical n
+    isSelf base = case shape base of { Name n -> n `elem` ["self", "cls"]; _ -> False }
+    isText value = case shape <$> value of { Just (Str _) -> True; _ -> False }
+
+-- | The names of parts that decide who may do what. Changing one is suspicious, whatever
+-- the object is that has it.
+isCritical :: Text -> Bool
+isCritical n = n `elem`
+    [ "login_required", "permission_required", "staff_member_required", "user_passes_test", "is_authenticated", "LoginRequiredMixin"
+    , "PermissionRequiredMixin", "IsAuthenticated", "csrf_exempt", "__code__", "__wrapped__" ]
+
+-- * Names
 
 -- | The name of a module as its own package sees it.
 dottedName :: Project -> FilePath -> Text
@@ -317,7 +580,7 @@ dottedName project name = T.intercalate "." (map T.pack (drop depth parts))
     depth = length (takeWhile (/= ".") (concatMap splitDirectories (take 1 above)))
     -- The innermost directory that is not a package itself.
     above = filter (not . isPackage) (enclosing name)
-    isPackage d = isJust (Map.lookup (d `inside` "__init__.py") (modules project))
+    isPackage d = isJust (moduleAt project (d `inside` "__init__.py"))
 
 qualifiedName :: Project -> Target -> Text
 qualifiedName project t = case t of
@@ -325,3 +588,4 @@ qualifiedName project t = case t of
     ModuleAt p -> dottedName project p
     Directory d -> T.intercalate "." (map T.pack (splitDirectories d))
     Outside n -> n
+    Unknown -> "?"

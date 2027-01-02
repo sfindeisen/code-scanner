@@ -49,12 +49,9 @@ report (count, findings) = do
     if any ((> LOW) . severity) findings then exitWith (ExitFailure 1) else exitSuccess
   where total s = show (length (filter ((== s) . severity) findings)) ++ " " ++ show s
 
-explain :: (Maybe [String], [Finding]) -> IO ()
-explain (Nothing, _) = do
-    hPutStrLn stderr "code-scanner: no Django project found"
-    exitWith (ExitFailure 2)
-explain (Just description, unread) = do
+explain :: Either String [String] -> IO ()
+explain (Left problem) = hPutStrLn stderr ("code-scanner: " ++ problem) >> exitWith (ExitFailure 2)
+explain (Right description) = do
     -- Characters that the terminal lacks must not end the program.
     hGetEncoding stdout >>= mapM_ (\e -> mkTextEncoding (takeWhile (/= '/') (show e) ++ "//TRANSLIT") >>= hSetEncoding stdout)
-    mapM_ (putStrLn . readable) description
-    mapM_ putStrLn (render unread)
+    mapM_ putStrLn description

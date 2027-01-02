@@ -3,26 +3,28 @@
 -- parts of it that no URL leads to.
 module Django.Features (Part (..), databases, features, hosts, parts, supportEnd) where
 
-import Data.Char (isAlphaNum, isAscii)
+import Data.Char (isDigit, isSpace)
+import Data.Containers.ListUtils (nubOrd)
 import qualified Data.Map.Strict as Map
 import Data.List (sortOn)
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (listToMaybe)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import System.FilePath (splitDirectories, takeBaseName)
 
 import Django.Site
-import Django.Views (describeExpression)
+import Django.Views (describe)
 import Language.Python.Project
 import Language.Python.Syntax
+import Shown
 
 -- | What the presence of a library tells about an application.
-libraries :: [(Text, Text)]
+libraries :: [(Shown, Text)]
 libraries =
-    [ (phrase, prefix) | (phrase, prefixes) <- table, prefix <- T.words prefixes ]
+    [ (phrase, prefix) | (phrase, prefixes) <- phrases, prefix <- T.words prefixes ]
   where
-    table =
+    phrases =
         [ ("serves a programming interface (REST)", "rest_framework ninja tastypie")
         , ("serves a programming interface (GraphQL)", "graphene graphene_django strawberry ariadne")
         , ("takes payments", "stripe djstripe braintree paypalrestsdk paypal mollie payments adyen")
@@ -51,93 +53,84 @@ libraries =
         , ("is translated or can be", "modeltranslation parler rosetta") ]
 
 -- | What the application does, the libraries that tell so, and the files that use them.
-features :: Site -> [(Text, [Text], [FilePath])]
+features :: Site -> [(Shown, [Text], [FilePath])]
 features site =
     [ (phrase, Set.toList (Set.fromList (map fst found)), Set.toList (Set.fromList (map snd found)))
-    | phrase <- distinct (map fst libraries)
+    | phrase <- nubOrd (map fst libraries)
     , let found = [ (prefix, path) | (p, prefix) <- libraries, p == phrase, (name, path) <- imported, prefix `covers` name ]
     , not (null found) ]
   where
-    distinct = foldr (\a rest -> a : filter (/= a) rest) []
     prefix `covers` name = name == prefix || (prefix <> ".") `T.isPrefixOf` name
-    imported = [(name, modulePath m) | m <- codeModules (project site), name <- outsideImports site m]
+    imported = [(name, modulePath m) | m <- projectModules (project site), name <- writtenImports m]
         ++ [(name, modulePath m) | m <- take 1 (settingModules site), name <- externalApps site]
 
--- | The names that a module imports from outside the project, also within functions.
-outsideImports :: Site -> PythonModule -> [Text]
-outsideImports site m = Set.toList $ Set.fromList
-    [ name | s <- everyStatement (moduleTree m), name <- names (statement s), isOutside name ]
-  where
-    names s = case s of
-        Import found -> map fst found
-        ImportFrom 0 parent found -> [parent <> "." <> n | (n, _) <- found]
-        _ -> []
-    isOutside name = case locate (project site) m name of { Just (Outside _) -> True; _ -> False }
-
--- | The servers that addresses in the code name, and the first file to do so.
-hosts :: Site -> [(Text, FilePath)]
+-- | The servers that addresses in the code name, as a browser would read them, and the
+-- first file to do so. Nothing for one that is put together at run time.
+hosts :: Site -> [(Maybe Text, FilePath)]
 hosts site = Map.toList $ Map.fromListWith (\_ first -> first)
-    [ (host, modulePath m) | m <- codeModules (project site), s <- everyStatement (moduleTree m), not (isDocumentation s)
-    , e <- everyExpression (ownExpressions s), t <- literals e, host <- hostsIn t ]
+    [ (host, modulePath m) | m <- projectModules (project site), s <- everyStatement (moduleTree m), not (isDocumentation s)
+    , e <- everyExpression (ownExpressions s), t <- literals e, host <- hostsIn t, maybe True (not . isExample) host ]
   where
     isDocumentation s = case statement s of { ExprStmt (Expr _ (Str _)) -> True; _ -> False }
     literals e = case shape e of
         Str t -> [t]
-        Format pieces -> [t | Literal t <- pieces]
+        Bytes t -> [t]
+        Format pieces -> [T.concat [case piece of { Literal t -> t; Field {} -> computedPart } | piece <- pieces]]
         _ -> []
-    hostsIn t = [ host | (before, after) <- zip pieces (drop 1 pieces)
-                       , any (`T.isSuffixOf` before) ["http", "https", "ws", "wss"]
-                       , let host = T.dropWhileEnd (== '.') (T.toLower (T.takeWhile isHostPart after))
-                       , T.any (== '.') host, not (any (`T.isSuffixOf` host) ignored), not (T.all (`elem` ("0123456789." :: String)) host) ]
+    computedPart = "\0"
+    hostsIn t = [ if T.null host || T.any (`elem` ("\0%{" :: String)) host then Nothing else Just host
+                | (before, after) <- zip pieces (drop 1 pieces)
+                , any (`T.isSuffixOf` T.toLower (T.takeEnd 5 before)) ["http", "https", "ws", "wss", "ftp"]
+                -- What precedes "@" is a user name, even if it looks like a server.
+                , let host = T.dropWhileEnd (== '.') $ T.toLower $ withoutPort $ T.takeWhileEnd (/= '@') (T.takeWhile (\c -> not (isSpace c || c `elem` ("/?#\\\"'<>)," :: String))) after) ]
       where pieces = T.splitOn "://" t
-    isHostPart c = isAscii c && (isAlphaNum c || c == '-' || c == '.')
-    ignored = ["example.com", "example.org", "example.net", ".example", "www.w3.org", "docs.djangoproject.com"]
+    withoutPort host = let (name, port) = T.breakOnEnd ":" host in if not (T.null name) && T.all isDigit port then T.dropEnd 1 name else host
+    isExample host = host `elem` names || any ((`T.isSuffixOf` host) . ("." <>)) names
+      where names = ["example.com", "example.org", "example.net", "example"]
 
 -- | The kinds of database in the settings.
 databases :: Site -> [Text]
 databases site = Set.toList $ Set.fromList
     [ T.takeWhileEnd (/= '.') t
-    | m <- settingModules site, not (isDebugging m), s <- everyStatement (moduleTree m), e <- everyExpression (ownExpressions s), Str t <- [shape e]
+    | m <- settingModules site, s <- everyStatement (moduleTree m), e <- everyExpression (ownExpressions s), Str t <- [shape e]
     , any (`T.isInfixOf` t) ["db.backends.", "gis.db.backends."] ]
 
 -- | A part of the application that runs without a request to a URL.
-data Part = Part { partKind :: !Text, partName :: !Text, partNote :: !Text, partPath :: !FilePath, partLine :: !Int }
+data Part = Part { partKind :: !Shown, partName :: !Text, partNote :: !Shown, partPath :: !FilePath, partLine :: !Int }
 
 parts :: Site -> [Part]
-parts site = sortOn (\p -> (partKind p, partPath p, partLine p)) (concatMap ofModule (codeModules (project site)) ++ middleware)
+parts site = sortOn (\p -> (partKind p, partPath p, partLine p)) (concatMap ofModule (projectModules (project site)) ++ middleware)
   where
-    ofModule m = commands m ++ concatMap (ofStatement m) (moduleTree m)
+    ofModule m = commands m ++ concatMap (ofStatement m) (everyStatement (moduleTree m))
     commands m =
-        [ Part "command" (T.pack name) (fromMaybe "" (listToMaybe help)) (modulePath m) (stmtLine s)
+        [ Part "command" (T.pack name) (maybe "" quoted (listToMaybe help)) (modulePath m) (stmtLine s)
         | ["management", "commands", _] <- [drop (length path - 3) path], take 1 name /= "_"
-        , s <- topLevel m, Class { className = "Command" } <- [statement s]
-        , let help = [T.unwords (T.words t) | v <- classValues "help" s, Expr _ (Str t) <- everyExpression [v]] ]
+        , s@(Stmt _ Class { className = "Command" }) <- classes m
+        , let help = [t | v <- classValues "help" m s, Expr _ (Str t) <- everyExpression [v]] ]
       where
         path = splitDirectories (modulePath m)
         name = takeBaseName (modulePath m)
     ofStatement m s = case statement s of
         Function { functionName = n, decorators = ds } -> concat
-            [ [Part "task" n "" (modulePath m) (stmtLine s) | (d, _) <- named, d `elem` taskDecorators]
-            , [Part "signal" n (signalNote arguments) (modulePath m) (stmtLine s) | ("receiver", arguments) <- named] ]
-          where
-            named = [(lastOf (describe f), arguments) | (f, arguments) <- map called ds]
-            called d = case shape d of { Call f arguments -> (f, arguments); _ -> (d, []) }
-            signalNote arguments = T.unwords $
-                [T.intercalate ", " (concat [map describe (listed v) | Positional v <- take 1 arguments])]
-                ++ concat [["of", lastOf (describe v)] | Named "sender" v <- arguments]
-            listed v = case shape v of { Collection _ vs -> vs; _ -> [v] }
+            [ [Part "task" n "" (modulePath m) (stmtLine s) | (d, _) <- called, d `elem` taskDecorators]
+            , [Part "signal" n (signalNote arguments) (modulePath m) (stmtLine s) | ("receiver", arguments) <- called] ]
+          where called = [(lastName f, arguments) | (f, arguments) <- map call ds]
         _ -> []
-      where describe = lastOf . describeExpression site m
+      where
+        call d = case shape d of { Call f arguments -> (f, arguments); _ -> (d, []) }
+        lastName f = case shape f of { Attribute _ n -> n; _ -> T.intercalate "/" (map (lastPart . qualifiedName (project site)) (targets (project site) m f)) }
+        signalNote arguments = commas (concat [map (describe site m) (listed v) | Positional v <- take 1 arguments])
+            <> mconcat [" of " <> describe site m v | Named "sender" v <- arguments]
+        listed v = case shape v of { Collection _ vs -> vs; _ -> [v] }
     taskDecorators = ["shared_task", "task", "periodic_task", "db_task", "db_periodic_task", "actor", "job"]
-    lastOf = T.takeWhileEnd (/= '.')
     middleware =
         [ Part "middleware" name "" (modulePath m') (stmtLine s)
-        | (m, e) <- setting site "MIDDLEWARE", name <- stringsIn (project site) m e
-        , Just (m', s) <- [locate (project site) m name >>= definitions (project site)] ]
+        | (m, e) <- setting site "MIDDLEWARE", name <- nubOrd (stringsIn (project site) m e)
+        , (m', s) <- concatMap (definitions (project site)) (locate (project site) m name) ]
 
 -- | Until when a version of Django gets security fixes, and whether that is over. From
 -- https://www.djangoproject.com/download/ as of January 2027.
-supportEnd :: Text -> Maybe (Text, Bool)
+supportEnd :: Text -> Maybe (Shown, Bool)
 supportEnd version = lookup series (ended ++ current)
   where
     series = T.intercalate "." (take 2 (T.splitOn "." version))

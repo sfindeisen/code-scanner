@@ -25,4 +25,4 @@ main = do
     runChecks $ concat
         [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, shellChecks
         , languagesChecks, scanChecks, examples
-        , pythonProjectChecks, modelChecks, routeChecks, readmeChecks, requirementsChecks, shownChecks ]
+        , pythonProjectChecks, modelChecks, routeChecks, accessChecks, readmeChecks, requirementsChecks, shownChecks ]
