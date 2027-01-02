@@ -40,6 +40,7 @@ library
         Report
         Scan
         TextRules
+        Walk
 
 executable code-scanner
     import:           shared
