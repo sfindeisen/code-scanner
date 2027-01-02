@@ -6,6 +6,7 @@ import Check
 import LanguagesTest
 import ParserTest
 import ProjectRulesTest
+import PythonProjectTest
 import PythonRulesTest
 import ReportTest
 import ScanTest
@@ -19,4 +20,5 @@ main = do
     examples <- exampleChecks
     runChecks $ concat
         [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, shellChecks
-        , languagesChecks, scanChecks, examples ]
+        , languagesChecks, scanChecks, examples
+        , pythonProjectChecks ]

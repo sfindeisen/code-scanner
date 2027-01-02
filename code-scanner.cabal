@@ -24,6 +24,7 @@ library
         Language.Python.Names
         Language.Python.Origins
         Language.Python.Parser
+        Language.Python.Project
         Language.Python.Rules
         Language.Python.Source
         Language.Python.StandardNames
@@ -71,6 +72,7 @@ test-suite test
         LanguagesTest
         ParserTest
         ProjectRulesTest
+        PythonProjectTest
         PythonRulesTest
         ReportTest
         ScanTest
