@@ -11,8 +11,10 @@ import qualified Data.Text as T
 -- | The title and the first paragraph of prose of a README in Markdown,
 -- reStructuredText or plain text.
 introduction :: Text -> (Maybe Text, Maybe Text)
-introduction source = (listToMaybe [t | b <- blocks, not ("##" `T.isPrefixOf` head b), Just t <- [heading b]], prose)
+introduction whole = (listToMaybe [t | b <- blocks, not ("##" `T.isPrefixOf` head b), Just t <- [heading b]], prose)
   where
+    -- Enough for an introduction. What follows is not made for large files.
+    source = T.take 20000 whole
     blocks = filter (not . null) (paragraphs (T.lines (withoutTags source)))
     beginning = takeWhile (maybe True (not . isManual) . heading) blocks
     prose = find isProse [plain (T.unwords (map T.strip b)) | b <- beginning, heading b == Nothing, not (isList b)]
@@ -55,7 +57,7 @@ withoutTags t = case T.breakOn "<" t of
 
 -- | Remove the markup of images, links and emphasis from a line.
 plain :: Text -> Text
-plain = T.unwords . map withoutUnderscores . T.words . T.filter (`notElem` ['*', '`']) . links
+plain = T.unwords . map withoutUnderscores . T.words . T.filter (`notElem` ['*', '`']) . links (3 :: Int)
   where
     -- As emphasis, they stand before or after a word, not in it.
     withoutUnderscores w
@@ -66,13 +68,13 @@ plain = T.unwords . map withoutUnderscores . T.words . T.filter (`notElem` ['*',
         (prefix, rest) = T.span isOuter w
         end = T.takeWhileEnd isOuter rest
         core = T.dropEnd (T.length end) rest
-    links t = case T.breakOn "[" t of
+    -- Links can contain images, but need not be nested any deeper.
+    links depth t = case T.breakOn "[" t of
         (before, rest)
-            | T.null rest -> before
+            | T.null rest || depth <= 0 -> t
             | otherwise -> let (label, after) = bracketed (T.drop 1 rest)
                                isImage = "!" `T.isSuffixOf` before
-                               shown = if isImage then "" else links label
-                           in (if isImage then T.dropEnd 1 before else before) <> shown <> links (withoutAddress after)
+                           in (if isImage then T.dropEnd 1 before else before <> links (depth - 1) label) <> links depth (withoutAddress after)
     withoutAddress t = case T.uncons t of
         Just ('(', _) -> T.drop 1 (T.dropWhile (/= ')') t)
         _ -> t

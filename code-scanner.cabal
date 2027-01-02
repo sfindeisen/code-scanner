@@ -60,8 +60,8 @@ executable code-scanner
     main-is:          Main.hs
     build-depends:    code-scanner, unix
     -- The scanned directory's name must not be read as an option of the run-time
-    -- system. Its stack is bounded, so hostile nesting cannot use up the memory.
-    ghc-options:      -threaded -rtsopts=ignoreAll "-with-rtsopts=-N -K512m -A16m"
+    -- system. Its stack and heap are bounded, so hostile files cannot use up the memory.
+    ghc-options:      -threaded -rtsopts=ignoreAll "-with-rtsopts=-N -K512m -M4g -A16m"
 
 -- Compares our Python parser with the installed Python.
 executable oracle

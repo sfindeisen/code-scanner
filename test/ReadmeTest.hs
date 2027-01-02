@@ -16,6 +16,7 @@ readmeChecks = group "readme"
     , says "a heading of a section is no title" (Nothing, Just "A shop for old books.") ["## Introduction", "A shop for old books."]
     , says "instructions are no introduction" (Just "My Shop", Nothing)
         ["# My Shop", "## Installation", "First of all, run this program here."]
+    , says "only the beginning of a large file" (Nothing, Nothing) [T.replicate 3000000 "["]
     , says "nothing" (Nothing, Nothing) []
     , says "unclosed brackets and tags" (Just "a b", Nothing) ["# a [b", "", "<p", "[[[((("] ]
   where says what expected ls = equal what expected (introduction (T.unlines ls))
