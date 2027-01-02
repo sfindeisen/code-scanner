@@ -29,6 +29,7 @@ library
         Language.Python.Origins
         Language.Python.Parser
         Language.Python.Project
+        Language.Python.Requirements
         Language.Python.Rules
         Language.Python.Source
         Language.Python.StandardNames
@@ -43,6 +44,7 @@ library
         Parallel
         Pattern
         ProjectRules
+        Readme
         Report
         Scan
         TextRules
@@ -79,7 +81,9 @@ test-suite test
         ProjectRulesTest
         PythonProjectTest
         PythonRulesTest
+        ReadmeTest
         ReportTest
+        RequirementsTest
         ScanTest
         ShellParserTest
         ShellRulesTest

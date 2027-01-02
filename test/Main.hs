@@ -9,7 +9,9 @@ import ParserTest
 import ProjectRulesTest
 import PythonProjectTest
 import PythonRulesTest
+import ReadmeTest
 import ReportTest
+import RequirementsTest
 import ScanTest
 import ShellParserTest
 import ShellRulesTest
@@ -22,4 +24,4 @@ main = do
     runChecks $ concat
         [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, shellChecks
         , languagesChecks, scanChecks, examples
-        , pythonProjectChecks, modelChecks, routeChecks ]
+        , pythonProjectChecks, modelChecks, routeChecks, readmeChecks, requirementsChecks ]
