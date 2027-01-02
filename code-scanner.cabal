@@ -51,6 +51,7 @@ library
         Readme
         Report
         Scan
+        Shown
         TextRules
         Walk
 
@@ -91,6 +92,7 @@ test-suite test
         ScanTest
         ShellParserTest
         ShellRulesTest
+        ShownTest
         TextRulesTest
     build-depends:      code-scanner, bytestring, containers, directory, filepath, process, unix
     build-tool-depends: code-scanner:code-scanner

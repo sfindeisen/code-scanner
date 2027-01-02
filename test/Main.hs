@@ -15,6 +15,7 @@ import RequirementsTest
 import ScanTest
 import ShellParserTest
 import ShellRulesTest
+import ShownTest
 import TextRulesTest
 
 main :: IO ()
@@ -24,4 +25,4 @@ main = do
     runChecks $ concat
         [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, shellChecks
         , languagesChecks, scanChecks, examples
-        , pythonProjectChecks, modelChecks, routeChecks, readmeChecks, requirementsChecks ]
+        , pythonProjectChecks, modelChecks, routeChecks, readmeChecks, requirementsChecks, shownChecks ]
