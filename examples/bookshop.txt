@@ -38,3 +38,5 @@ remark      there are no tests
 remark      the secret key has a default in the source code (SECRET_KEY)  bookshop/settings.py:3
 remark      accepts changes without a login check: orders.views.cancel at /orders/<int:pk>/cancel/  orders/views.py:28
 
+scan        no findings, which proves nothing
+

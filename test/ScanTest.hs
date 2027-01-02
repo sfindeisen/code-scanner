@@ -77,7 +77,7 @@ scanChecks = group "scan"
         (code, out, _) <- program ["--describe", d]
         pure (code == ExitSuccess && not (any (`elem` out) ['\ESC', '\x202e']) && not ("geheim" `isInfixOf` out) && all (`isInfixOf` out)
             [ "secret key is in the source code", "skipped     broken.py:1", "skipped     lib/site-packages", "such as test_a.py"
-            , "imports .missing", "changes sys.path" ])
+            , "imports .missing", "changes sys.path", "scan        HIGH", "download-to-shell" ])
     , check "describes only what it knows" $ do
         (code, out, err) <- program ["--describe", "examples/honest/primes"]
         pure (code == ExitFailure 2 && null out && "no Django project" `isInfixOf` err) ]

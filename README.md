@@ -88,6 +88,7 @@ that `grep '^route'` picks a part. `examples/bookshop.txt` is the description of
 - `uncertain`: code that may make the description wrong, such as changes to Django at
   run time, and imports for which there is no source.
 - `skipped`: files that were left out.
+- `scan`: the findings of the scan, by rule.
 
 The author of the project may want it to look harmless, so nothing is taken at its
 word:
@@ -104,8 +105,8 @@ word:
   signs users in, and at the middleware.
 
 Nothing of this is a proof. Python code can change anything while it runs, and not every
-way to do so is recognized: read the lines `uncertain` first, and scan a project from
-somebody you do not know. What is computed at run time is shown in parentheses, if at all. Fields and routes of libraries are not
+way to do so is recognized: read the lines `uncertain` and `scan` first. What is computed
+at run time is shown in parentheses, if at all. Fields and routes of libraries are not
 included: `(the Django admin)` is one line.
 
 ## Before you scan
