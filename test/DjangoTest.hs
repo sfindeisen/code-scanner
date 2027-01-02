@@ -1,12 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Tests of the analysis of Django projects.
-module DjangoTest (modelChecks) where
+module DjangoTest (modelChecks, routeChecks) where
 
 import Data.Text (Text)
+import qualified Data.Text as T
 
 import Check
 import Django.Models
+import Django.Routes
 import Django.Site
+import Django.Views
 import PythonProjectTest (projectOf)
 
 siteOf :: [(FilePath, Text)] -> Site
@@ -39,3 +42,42 @@ modelChecks = group "django models"
     shop source = modelsOf $ siteOf
         [ ("site/settings.py", "INSTALLED_APPS = ['shop']\nAUTH_USER_MODEL = 'people.User'"), ("shop/__init__.py", "")
         , ("shop/models.py", "from django.db import models\n" <> source) ]
+
+routeChecks :: [Check]
+routeChecks = group "django routes"
+    [ leads "through includes" ["/a/b/<int:pk>/ shop.views.index"] "from shop import views\ninner = [path('<int:pk>/', views.index)]\nurlpatterns = [path('a/', include((inner_b, 'x')))]\ninner_b = [path('b/', include(inner))]"
+    , leads "to a list under a prefix that refers to itself" ["/a/ shop.views.index"]
+        "from shop import views\nurlpatterns = [path('a/', views.index)]\nif x:\n    urlpatterns = [path('p/', include(urlpatterns))]"
+    , leads "to a list that is extended by itself" ["/b/ shop.views.index", "/a/ shop.views.index"]
+        "from shop import views\nurlpatterns = [path('b/', views.index)]\nurlpatterns = [path('a/', views.index), *urlpatterns]"
+    , leads "through modules that include each other" ["/again/ shop.views.index"]
+        "urlpatterns = [path('again/', include('shop.urls'))]"
+    , leads "with languages, settings and translated parts" ["/<language>/{BASE}x/ shop.views.index"]
+        "from django.conf import settings\nfrom django.conf.urls.i18n import i18n_patterns\nfrom shop import views\nurlpatterns = i18n_patterns(path(f'{settings.BASE}x/', views.index))"
+    , leads "to what is computed or from a library" ["/a/ (make(...))", "/b/ (all of lib.urls)", "/c/ (the Django admin)"]
+        "from django.contrib import admin\nurlpatterns = [path('a/', include(make())), path('b/', include('lib.urls')), path('c/', admin.site.urls)]"
+    , equal "regular expressions as paths" ["a/<pk>/", "<value>.html", "ab/", "x/<y>"] $ map simplifyRegex
+        ["^a/(?P<pk>\\d+(a|b))/$", "^([a-z]+)\\.html\\Z", "a(?:b)/", "^x/(?P<y>[^)"]
+    , facts "a function" ["GET", "POST"] ["login_required"] "@login_required\ndef v(request):\n    if request.method == 'POST': pass"
+    , facts "decorators" ["POST"] [] "@require_http_methods(['POST'])\ndef v(request): pass"
+    , facts "a check in a function that the view calls" [] ["request.user"] "def helper(r): return r.user.is_authenticated\ndef v(request): return helper(request)"
+    , facts "a class" ["GET", "POST"] ["LoginRequiredMixin"] "class Base(LoginRequiredMixin, FormView): pass\nclass v(Base):\n    def get(self, request): pass"
+    , facts "a decorated class" ["GET"] ["staff_member_required"] "@method_decorator(staff_member_required, name='dispatch')\nclass v(ListView): pass"
+    , facts "permissions of a programming interface" ["GET", "POST"] ["IsAdminUser"]
+        "from rest_framework import viewsets, permissions\nclass v(viewsets.ViewSet):\n    permission_classes = [permissions.IsAdminUser]\n    def list(self, r): pass\n    def create(self, r): pass"
+    , facts "default permissions" ["GET"] ["IsAuthenticated"] "from rest_framework.generics import ListAPIView\nclass v(ListAPIView): pass"
+    , facts "permissions for anybody" ["GET"] [] "from rest_framework.generics import ListAPIView\nfrom rest_framework.permissions import AllowAny\nclass v(ListAPIView):\n    permission_classes = (AllowAny,)"
+    , facts "no check despite its name" [] [] "@login_not_required\ndef v(request): pass"
+    , equal "protection that is switched off" [True, True, False] $ map (isExempt . snd)
+        $ routesWith "from shop import views\nurlpatterns = [path('a', views.a), path('b', csrf_exempt(views.b)), path('c', views.b)]" "@csrf_exempt\ndef a(r): pass\ndef b(r): pass" ]
+  where
+    leads what expected urls = equal ("leads " ++ what) expected [routePath r <> " " <> viewName (routeView r) | (r, _) <- routesWith urls "def index(r): pass"]
+    facts what methods checks views = equal ("knows " ++ what) [(methods, checks)]
+        [(httpMethods f, accessChecks f) | (_, f) <- routesWith "from shop import views\nurlpatterns = [path('', views.v)]" views]
+    routesWith urls views = [(r, factsOf site (routeView r)) | r <- routesOf site]
+      where site = siteOf
+                [ ("manage.py", ""), ("site/__init__.py", ""), ("site/urls.py", urls), ("shop/__init__.py", ""), ("shop/views.py", views)
+                , ("shop/urls.py", "from shop import views\nurlpatterns = [path('', views.index), path('on/', include('site.urls'))]")
+                , ("site/settings.py", T.unlines
+                    [ "INSTALLED_APPS = ['shop']", "ROOT_URLCONF = 'site.urls'"
+                    , "REST_FRAMEWORK = {'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated']}" ]) ]
