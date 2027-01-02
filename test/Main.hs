@@ -3,6 +3,7 @@ module Main (main) where
 import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding)
 
 import Check
+import DjangoTest
 import LanguagesTest
 import ParserTest
 import ProjectRulesTest
@@ -21,4 +22,4 @@ main = do
     runChecks $ concat
         [ parserChecks, shellParserChecks, reportChecks, textChecks, projectChecks, pythonChecks, shellChecks
         , languagesChecks, scanChecks, examples
-        , pythonProjectChecks ]
+        , pythonProjectChecks, modelChecks ]

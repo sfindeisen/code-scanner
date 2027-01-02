@@ -16,6 +16,8 @@ library
     hs-source-dirs:   src
     build-depends:    array, bytestring, containers, deepseq, directory, filepath, transformers, unix
     exposed-modules:
+        Django.Models
+        Django.Site
         Embedded
         File
         Json
@@ -69,6 +71,7 @@ test-suite test
     main-is:            Main.hs
     other-modules:
         Check
+        DjangoTest
         LanguagesTest
         ParserTest
         ProjectRulesTest
