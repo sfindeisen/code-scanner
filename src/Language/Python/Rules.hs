@@ -3,15 +3,12 @@
 module Language.Python.Rules (checkFile, checkSnippet) where
 
 import Data.Array (Array, bounds, inRange, listArray, (!))
-import qualified Data.ByteString.Char8 as B
-import Data.Char (isAlphaNum, isAscii, isAsciiLower, isAsciiUpper, isDigit, isPrint, isSpace)
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe)
+import Data.Char (isAscii, isAsciiLower, isAsciiUpper, isDigit, isPrint)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
-import qualified Data.Text.Encoding as T
 
 import Embedded
 import File
@@ -20,6 +17,7 @@ import Language.Python.Commands
 import Language.Python.Names
 import Language.Python.Origins
 import Language.Python.Parser
+import Language.Python.Source
 import Language.Python.Syntax
 import ProjectRules (isInstallScript)
 import Report
@@ -28,42 +26,13 @@ import TextRules (contentFindings)
 checkFile :: File -> ([Finding], [Snippet])
 checkFile file
     | suffix name == ".ipynb" = checkNotebook name (text file)
-    | not (isText file && (suffix name `elem` [".py", ".pyw"] || hasPythonShebang)) = ([], [])
-    | not isUsual = only (finding MEDIUM "hidden-text" name
-        "unusual encoding: Python may read other code than you see") { excerpt = encoding }
-    | isUnicode && not (isUtf8 file) = only (notParsed name "it is not valid UTF-8")
-    | otherwise = checkSource name source
-  where
-    name = filePath file
-    encoding = declaredEncoding (text file)
-    isUnicode = "utf-8" `T.isPrefixOf` encoding || encoding `elem` ["utf8", "ascii", "us-ascii"]
-    -- Single-byte encodings that extend ASCII. Which other characters they contain
-    -- does not matter here, so all are read as the first of them.
-    isUsual = isUnicode || encoding `elem` ["latin1", "latin-1"]
-        || any (`T.isPrefixOf` encoding) ["iso-8859-", "iso8859-", "cp125", "windows-125"]
-    source = fromMaybe t (T.stripPrefix "\xfeff" t)
-      where t = if isUnicode then text file else normalizeNewlines (T.decodeLatin1 (content file))
-    hasPythonShebang = "#!" `B.isPrefixOf` content file
-        && "python" `B.isInfixOf` B.take 200 (B.takeWhile (/= '\n') (content file))
-
--- | The encoding that a comment in the first two lines declares, or UTF-8.
-declaredEncoding :: Text -> Text
-declaredEncoding t = fromMaybe "utf-8" $
-    firstOf (declaration first : [declaration second | isBlankOrComment first])
-  where
-    (first, rest) = T.break (== '\n') t
-    second = T.takeWhile (/= '\n') (T.drop 1 rest)
-    firstOf = listToMaybe . catMaybes
-    isBlankOrComment l = T.take 1 (T.stripStart l) `elem` ["", "#"]
-    declaration l = case T.uncons (T.stripStart l) of
-        Just ('#', comment) -> firstOf (map declared (drop 1 (T.splitOn "coding" comment)))
-        _ -> Nothing
-    declared r = case T.uncons r of
-        Just (c, value) | c `elem` [':', '='], not (T.null encoding) ->
-            Just (T.toLower (T.replace "_" "-" encoding))
-          where encoding = T.takeWhile isEncodingPart (T.dropWhile isSpace value)
-        _ -> Nothing
-    isEncodingPart c = isAlphaNum c || c `elem` ['-', '_', '.']
+    | otherwise = case pythonSource file of
+        NotPython -> ([], [])
+        UnusualEncoding encoding -> only (finding MEDIUM "hidden-text" name
+            "unusual encoding: Python may read other code than you see") { excerpt = encoding }
+        InvalidEncoding -> only (notParsed name "it is not valid UTF-8")
+        Source source -> checkSource name source
+  where name = filePath file
 
 notParsed :: FilePath -> String -> Finding
 notParsed name reason = finding MEDIUM "not-scanned" name ("cannot be parsed as Python: " ++ reason)

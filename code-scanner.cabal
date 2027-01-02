@@ -25,6 +25,7 @@ library
         Language.Python.Origins
         Language.Python.Parser
         Language.Python.Rules
+        Language.Python.Source
         Language.Python.StandardNames
         Language.Python.Syntax
         Language.Shell.Flow
