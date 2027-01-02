@@ -57,11 +57,25 @@ scanChecks = group "scan"
         (code, out, err) <- program [d </> "missing"]
         pure (code == ExitFailure 2 && null out && "missing" `isInfixOf` err)
     , check "fails on wrong arguments" $ do
-        results <- mapM program [[], ["a", "b"], ["--unknown"]]
+        results <- mapM program [[], ["a", "b"], ["--unknown"], ["--describe"], ["--describe", "--help"]]
         pure (and [code == ExitFailure 2 && null out | (code, out, _) <- results])
     , check "reads no argument as an option of the run-time system" $ do
         (code, _, err) <- program ["+RTS"]
-        pure (code == ExitFailure 2 && "+RTS" `isInfixOf` err) ]
+        pure (code == ExitFailure 2 && "+RTS" `isInfixOf` err)
+    , check "describes a Django project" $ do
+        (code, out, _) <- program ["--describe", "examples/honest/bookshop"]
+        expected <- readFile "examples/bookshop.txt"
+        pure (code == ExitSuccess && out == expected)
+    , check "describes without terminal codes and secrets, and names what it could not read" $ inTemporary $ \d -> do
+        B.writeFile (d </> "README") (T.encodeUtf8 (T.pack "A shop \ESC[31m for\x202e all your books.\n"))
+        writeFile (d </> "settings.py") "import django\nROOT_URLCONF = 'urls'\nSECRET_KEY = 'geheim'\n"
+        writeFile (d </> "broken.py") "def"
+        (code, out, _) <- program ["--describe", d]
+        pure (code == ExitSuccess && not (any (`elem` out) ['\ESC', '\x202e']) && not ("geheim" `isInfixOf` out)
+            && "secret key is in the source code" `isInfixOf` out && "broken.py:1  [not-scanned]" `isInfixOf` out)
+    , check "describes only what it knows" $ do
+        (code, out, err) <- program ["--describe", "examples/honest/primes"]
+        pure (code == ExitFailure 2 && null out && "no Django project" `isInfixOf` err) ]
   where program arguments = readProcessWithExitCode "code-scanner" arguments ""
 
 inTemporary :: (FilePath -> IO a) -> IO a

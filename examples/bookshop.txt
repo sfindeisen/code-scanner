@@ -1,0 +1,40 @@
+name        Little Bookshop
+purpose     Customers browse the books of a small shop and order them. The owner looks after books and orders in the Django admin.  (README.md)
+size        2 apps, 4 models, 6 routes, 0 test functions
+django      4.2.16, security fixes until April 2026 (requirements.txt)
+database    sqlite3
+central     books.Book  used by 2 other models, imported in 3 modules  A title in the catalog.
+central     orders.Order  used by 1 other model, imported in 1 module  Books that a customer wants to buy.
+central     books.Author  used by 1 other model, imported in 0 modules
+feature     serves a programming interface (REST)  rest_framework  books/views.py and 2 more
+needs       django, djangorestframework
+
+app         books   books   2 models
+app         orders  orders  2 models  uses books
+
+model       books.Author      books/models.py:4    1 field
+model       books.Book        books/models.py:8    3 fields                      A title in the catalog.
+model       orders.Dated      orders/models.py:5   1 field   abstract
+model       orders.Order      orders/models.py:12  3 fields  extends orders.Dated  Books that a customer wants to buy.
+model       orders.OrderLine  orders/models.py:19  3 fields
+
+relation    books.Book.authors      -> books.Author  many-to-many
+relation    orders.Order.customer   -> auth.User     many-to-one, on deletion PROTECT
+relation    orders.Order.books      -> books.Book    many-to-many
+relation    orders.OrderLine.order  -> orders.Order  many-to-one, on deletion CASCADE
+relation    orders.OrderLine.book   -> books.Book    many-to-one, on deletion PROTECT
+
+route       -         /admin/                   (the Django admin)
+route       GET       /api/books/               books.views.BookViewSet
+route       GET       /                         books.views.BookList
+route       GET,POST  /orders/new/              orders.views.new         [login_required, request.user]
+route       -         /orders/<int:pk>/         orders.views.show        [login_required, request.user]
+route       POST      /orders/<int:pk>/cancel/  orders.views.cancel
+
+command     reduce_prices  books/management/commands/reduce_prices.py:7  Reduce all prices by a tenth.
+
+remark      Django 4.2.16 has had no security fixes since April 2026 (requirements.txt)
+remark      there are no tests
+remark      the secret key has a default in the source code (SECRET_KEY)  bookshop/settings.py:3
+remark      accepts changes without a visible login check: orders.views.cancel at /orders/<int:pk>/cancel/  orders/views.py:28
+

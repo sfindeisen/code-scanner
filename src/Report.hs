@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Report (Finding (..), Severity (..), finding, printable, render) where
+module Report (Finding (..), Severity (..), finding, printable, readable, render) where
 
 import Control.DeepSeq (NFData (..))
 import Data.Char (isAscii, isPrint, ord)
@@ -35,14 +35,21 @@ finding s r p m = Finding s r p m Nothing ""
 -- File names and code excerpts are untrusted: terminal escape sequences, line
 -- breaks and direction controls in them could forge or hide output.
 printable :: String -> String
-printable = concatMap escape
+printable = escapeUnless (\c -> isAscii c && isPrint c)
+
+-- | Like 'printable', but for prose in any language: keep all visible characters.
+readable :: String -> String
+readable = escapeUnless isPrint
+
+escapeUnless :: (Char -> Bool) -> String -> String
+escapeUnless isKept = concatMap escape
   where
     escape '\\' = "\\\\"
     escape '\n' = "\\n"
     escape '\r' = "\\r"
     escape '\t' = "\\t"
     escape c
-        | isAscii c && isPrint c = [c]
+        | isKept c = [c]
         | c <= '\xff' = printf "\\x%02x" (ord c)
         | c <= '\xffff' = printf "\\u%04x" (ord c)
         | otherwise = printf "\\U%08x" (ord c)

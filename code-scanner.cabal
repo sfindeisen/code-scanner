@@ -16,7 +16,11 @@ library
     hs-source-dirs:   src
     build-depends:    array, bytestring, containers, deepseq, directory, filepath, transformers, unix
     exposed-modules:
+        Describe
+        Django.Description
+        Django.Features
         Django.Models
+        Django.Remarks
         Django.Routes
         Django.Site
         Django.Views

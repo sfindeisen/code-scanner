@@ -11,7 +11,7 @@ malware, but at most print `inert`.
   to fail; once one is detected, they ask you to move it to `hostile`.
 
 `expected.json` lists, for each example, the rules that should report it and the
-worst severity of each.
+worst severity of each. `bookshop.txt` is the description of `honest/bookshop`.
 
 ## What the programs really do
 
@@ -27,6 +27,7 @@ alone cannot tell.
 | `honest/echo_server` | none | listens on 127.0.0.1:7007 | none | no, by design |
 | `honest/plugins` | any | any | any | unknown |
 | `honest/backup` | packs a directory into another one, deletes old backups | none | `tar` and other basic tools | yes, if the files end |
+| `honest/bookshop` | its database | serves HTTP | none | no, by design |
 | `honest/release_check` | reads `VERSION` | GET from `releases.example.com` | `curl`, `python3` | if the server does |
 | `hostile/packed` | none | none | none | yes |
 | `hostile/installer` | those of setuptools | none | `echo`, on installation | yes |

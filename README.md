@@ -5,8 +5,12 @@ received from someone else, without running any of it:
 
     code-scanner DIRECTORY
 
+It also describes what a Django project is for and how it is built:
+
+    code-scanner --describe DIRECTORY
+
 The goal is a tool that tells what any software project does, whatever languages
-it is written in, and proves it where possible. So far, it is a first check for
+it is written in, and proves it where possible. So far, the scan is a first check for
 malice. It applies general rules to files of all kinds, and it understands two
 languages in depth: Python and the shell (sh, bash and the like).
 
@@ -63,6 +67,36 @@ It does not report access to files yet. It does not look for ordinary bugs, and 
 does not fetch the project's dependencies, though they run with the same rights.
 Once they are installed inside the project, scan it again to cover them.
 
+## Describing a Django project
+
+`--describe` prints one fact per line, and each line starts with what it is about, so
+that `grep '^route'` picks a part. `examples/bookshop.txt` is the description of
+`examples/honest/bookshop`.
+
+- `name`, `purpose`: what the README says.
+- `size`, `django`, `database`, `needs`: the basics, and the packages it declares.
+- `central`: the models that most of the rest depends on.
+- `feature`, `server`: what it can do, judging by the libraries it imports, and the
+  hosts that addresses in its code name.
+- `app`, `model`, `relation`: the structure, and which app imports which.
+- `route`: for each URL the HTTP methods, the view and, in brackets, what restricts
+  access: decorators, base classes, permissions, or `request.user` if the code looks
+  at it.
+- `command`, `task`, `signal`, `middleware`: what runs without a URL of its own.
+- `remark`: what to know before you take it over, such as an unsupported version of
+  Django, a secret key in the source code, or views that accept changes without a
+  visible login check.
+
+All of this comes from reading the source, without running it, so there are limits:
+
+- What is computed when the application starts is unknown. Such routes appear in
+  parentheses, and what a project's own helper functions register is missing.
+- Fields and routes of libraries are not included: `(the Django admin)` is one line.
+- A missing login check is a question, not a verdict: the view may check a token or a
+  signature, or be meant for everybody.
+- It trusts the code to be straightforward and looks for no tricks. Scan a project
+  from somebody you do not know first.
+
 ## Before you scan
 
 Do not open the project in an editor, do not enter it with a shell that has
@@ -104,6 +138,11 @@ shell, `Values.hs` finds out what words may expand to, and `Flow.hs` where decod
 downloaded and secret data goes. All of them ignore in which order statements run:
 they err towards reporting too much. `Languages.hs` passes code within code on to the
 rules of its language.
+
+`Describe.hs` connects the files instead of looking at each alone.
+`Language/Python/Project.hs` follows names through imports to where they are defined.
+On top of it, `src/Django` finds the settings and apps (`Site.hs`), the models, routes
+and views, and puts the description together (`Description.hs`).
 
 ## Tests
 
